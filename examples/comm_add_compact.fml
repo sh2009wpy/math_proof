@@ -1,0 +1,119 @@
+// 压缩版加法交换律：能嵌套的地方全部嵌套，不给中间等式起名字。
+// 对应可读版：examples/comm_add.fml（同一套思路，逐步展开）。
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+prop zero_is_nat belong(zero, Nat);
+prop succ_closes_nat any x { belong(x, Nat) -> belong(succ(x), Nat) };
+prop add_zero_left any y { add(zero, y) = y };
+prop add_succ_left any a { any b { add(succ(a), b) = succ(add(a, b)) } };
+
+axiom: zero_is_nat, succ_closes_nat, add_zero_left, add_succ_left;
+
+// add(y, zero) = y
+prop add_zero_right any y { belong(y, Nat) -> add(y, zero) = y };
+proof add_zero_right {
+    base_hyp: assume belong(zero, Nat) {
+        goal: add_zero_left[y: zero];
+    };
+    by_y: ind[y] {
+        base: base_hyp.goal;
+        step_hyp: assume belong(y, Nat) & (add(y, zero) = y) {
+            // 展开 add(succ(y), zero) 之后用归纳假设把里面的 add(y, zero) 换掉
+            goal: rw[right[step_hyp], add_succ_left[a: y][b: zero]];
+        };
+        step: step_hyp.goal;
+    };
+    qed by_y;
+};
+
+// add(u, succ(w)) = succ(add(u, w))
+prop add_succ_right any w { belong(w, Nat) -> any u { belong(u, Nat) -> add(u, succ(w)) = succ(add(u, w)) } };
+proof add_succ_right {
+    by_w: ind[w] {
+        // w = zero：内层对 u 归纳
+        zero_w_hyp: assume belong(zero, Nat) {
+            zero_w_u: ind[u] {
+                base_hyp: assume belong(zero, Nat) {
+                    goal: rw[sym[add_zero_left[y: zero]], add_zero_left[y: succ(zero)]][3];
+                };
+                base: base_hyp.goal;
+                step_hyp: assume belong(u, Nat) & (add(u, succ(zero)) = succ(add(u, zero))) {
+                    goal: rw[sym[add_succ_left[a: u][b: zero]],
+                            rw[right[step_hyp], add_succ_left[a: u][b: succ(zero)]]];
+                };
+                step: step_hyp.goal;
+            };
+        };
+        base: zero_w_hyp.zero_w_u;
+        // w -> succ(w)：内层对 u 归纳
+        succ_w_hyp: assume belong(w, Nat) & (any u { belong(u, Nat) -> add(u, succ(w)) = succ(add(u, w)) }) {
+            succ_w_u: ind[u] {
+                base_hyp: assume belong(zero, Nat) {
+                    goal: rw[sym[add_zero_left[y: succ(w)]], add_zero_left[y: succ(succ(w))]][2];
+                };
+                base: base_hyp.goal;
+                step_hyp: assume belong(u, Nat) & (add(u, succ(succ(w))) = succ(add(u, succ(w)))) {
+                    goal: rw[sym[add_succ_left[a: u][b: succ(w)]],
+                            rw[right[step_hyp], add_succ_left[a: u][b: succ(succ(w))]]];
+                };
+                step: step_hyp.goal;
+            };
+        };
+        step: succ_w_hyp.succ_w_u;
+    };
+    qed by_w;
+};
+
+// add(x, y) = add(y, x)
+prop add_comm any x { belong(x, Nat) -> any y { belong(y, Nat) -> add(x, y) = add(y, x) } };
+proof add_comm {
+    by_x: ind[x] {
+        // x = zero：对 y 归纳
+        zero_x_hyp: assume belong(zero, Nat) {
+            zero_x_y: ind[y] {
+                base_hyp: assume belong(zero, Nat) {
+                    goal: refl[add(zero, zero)];
+                };
+                base: base_hyp.goal;
+                step_hyp: assume belong(y, Nat) & (add(zero, y) = add(y, zero)) {
+                    goal: rw[sym[add_succ_left[a: y][b: zero]],
+                            rw[sym[apply[add_zero_right[y: y], left[step_hyp]]],
+                               add_zero_left[y: succ(y)]][2]];
+                };
+                step: step_hyp.goal;
+            };
+        };
+        base: zero_x_hyp.zero_x_y;
+        // x -> succ(x)：对 y 归纳
+        succ_x_hyp: assume belong(x, Nat) & (any y { belong(y, Nat) -> add(x, y) = add(y, x) }) {
+            succ_x_y: ind[y] {
+                base_hyp: assume belong(zero, Nat) {
+                    goal: rw[sym[add_zero_left[y: succ(x)]],
+                            rw[apply[add_zero_right[y: x], left[succ_x_hyp]],
+                               add_succ_left[a: x][b: zero]]][2];
+                };
+                base: base_hyp.goal;
+                step_hyp: assume belong(y, Nat) & (add(succ(x), y) = add(y, succ(x))) {
+                    // 量词 u 藏在 -> 后面，要单独起个名字才能 [u: x]：这步绕不开
+                    lemma_at_y: apply[add_succ_right[w: y], left[step_hyp]];
+                    ih_x: right[succ_x_hyp];
+                    // 左边 add(succ(x), succ(y)) → succ(succ(add(x, y))) → succ(succ(add(y, x)))
+                    left_done: rw[apply[ih_x[y: y], left[step_hyp]],
+                                  rw[apply[lemma_at_y[u: x], left[succ_x_hyp]],
+                                     add_succ_left[a: x][b: succ(y)]]];
+                    // 右边 add(succ(y), succ(x)) 也化成 succ(succ(add(y, x)))
+                    lemma_at_x: apply[add_succ_right[w: x], left[succ_x_hyp]];
+                    goal: rw[sym[rw[apply[lemma_at_x[u: y], left[step_hyp]],
+                                    add_succ_left[a: y][b: succ(x)]]], left_done];
+                };
+                step: step_hyp.goal;
+            };
+        };
+        step: succ_x_hyp.succ_x_y;
+    };
+    qed by_x;
+};

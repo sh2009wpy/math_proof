@@ -1,0 +1,247 @@
+// =====================================================================
+// 加法交换律：add(x, y) = add(y, x)
+//
+// 公理（四条，名字直接说它管什么）：
+//     zero_is_nat         belong(zero, Nat)
+//     succ_closes_nat     belong(x, Nat) -> belong(succ(x), Nat)
+//     add_zero_left       add(zero, y) = y              —— 左边是 zero
+//     add_succ_left       add(succ(a), b) = succ(add(a, b)) —— 左边是 succ
+//
+// 引理：
+//     add_zero_right      add(y, zero) = y              —— 右边是 zero
+//     add_succ_right      add(u, succ(w)) = succ(add(u, w)) —— 右边是 succ
+//
+// 定理：
+//     add_comm            add(x, y) = add(y, x)
+//
+// 命名约定（全文统一，看名字就知道这一步在干嘛）：
+//     base / step           —— ind 规定的固定名字，不能改
+//     *_hyp                 —— 某个归纳分支里 assume 出来的假设块
+//     goal                  —— 该分支最后要交给 ind 的那条公式
+//     ih                    —— 本层归纳假设
+//     unfold / fold         —— 拿公理把 add(succ(...)) 展开 / 折回去
+//     after_ih / after_lemma —— 分别是用 ih、用已证引理改写之后得到的等式
+//     *_nat                 —— 某条「belong(_, Nat)」前提
+//     by_x / by_y / by_w / by_u —— 归纳结果，名字里标明归纳的是谁
+// =====================================================================
+
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+prop zero_is_nat belong(zero, Nat);
+prop succ_closes_nat any x { belong(x, Nat) -> belong(succ(x), Nat) };
+prop add_zero_left any y { add(zero, y) = y };
+// 绑定变量特意叫 a、b 而不是 x、y：后面要在「作用域里已有 x / y」的地方实例化它，
+// 名字错开就不会触发变量捕获报错。
+prop add_succ_left any a { any b { add(succ(a), b) = succ(add(a, b)) } };
+
+axiom: zero_is_nat, succ_closes_nat, add_zero_left, add_succ_left;
+
+
+// =====================================================================
+// 引理 add_zero_right：add(y, zero) = y
+//     add_zero_right = any y { belong(y, Nat) -> add(y, zero) = y }
+//     对 y 归纳，P(y) 就是 add(y, zero) = y。
+// =====================================================================
+prop add_zero_right any y { belong(y, Nat) -> add(y, zero) = y };
+proof add_zero_right {
+    // base 要的是 belong(zero,Nat) -> P(zero)。
+    // 先把这个蕴含搭成一个假设块，块里放 P(zero)；引用写成「块名.步骤名」，前面的假设会被补回来。
+    base_hyp: assume belong(zero, Nat) {
+        goal: add_zero_left[y: zero];             // add(zero, zero) = zero
+    };
+    by_y: ind[y] {
+        base: base_hyp.goal;
+        // step 要的是 belong(y,Nat) & P(y) -> P(succ(y))
+        step_hyp: assume belong(y, Nat) & (add(y, zero) = y) {
+            y_nat: left[step_hyp];                // belong(y, Nat)
+            ih: right[step_hyp];                  // add(y, zero) = y
+            unfold: add_succ_left[a: y][b: zero]; // add(succ(y), zero) = succ(add(y, zero))
+            goal: rw[ih, unfold];                 // add(succ(y), zero) = succ(y)
+        };
+        step: step_hyp.goal;
+    };
+    // by_y = any y { belong(y,Nat) -> add(y,zero) = y }，与目标一致（qed 会剥掉同名的那层 any）
+    qed by_y;
+};
+
+
+// =====================================================================
+// 引理 add_succ_right：add(u, succ(w)) = succ(add(u, w))
+//     add_succ_right = any w { belong(w, Nat) -> any u { belong(u, Nat) -> add(u, succ(w)) = succ(add(u, w)) } }
+//
+// 为什么外层归纳 w、内层才归纳 u？（反了会自己证自己）
+//   若外层归纳 u，则 base 要求「对任意 w」有 add(zero, succ(w)) = succ(add(zero, w))，
+//   内层对 w 归纳的 base 会落到 add(succ(u), succ(zero)) = succ(add(succ(u), zero))，
+//   化简它要先知道 add(u, succ(zero)) = succ(add(u, zero))——那正是本引理在 w = zero 的情形，绕回自己了。
+//   外层归纳 w、内层归纳 u 时，全程只用 add_succ_left 和内层 ih，不会绕回去。
+// =====================================================================
+prop add_succ_right any w { belong(w, Nat) -> any u { belong(u, Nat) -> add(u, succ(w)) = succ(add(u, w)) } };
+proof add_succ_right {
+    by_w: ind[w] {
+        // ---------- base：w = zero ----------
+        // 要 belong(zero,Nat) -> P(zero)，而 P(w) = any u { belong(u,Nat) -> add(u,succ(w)) = succ(add(u,w)) }，
+        // 所以 P(zero) 本身还是「对任意 u」：再套一层 ind[u]。
+        zero_w_hyp: assume belong(zero, Nat) {
+            zero_w_u: ind[u] {
+                // 内层 base：要 add(zero, succ(zero)) = succ(add(zero, zero))
+                base_hyp: assume belong(zero, Nat) {
+                    add_succ_zero: add_zero_left[y: succ(zero)];   // add(zero, succ(zero)) = succ(zero)
+                    // 用 add_zero_left[y: zero] 反向，把右边那个 zero 换成 add(zero, zero)。
+                    // 下标 [3]：zero 在「add(zero, succ(zero)) = succ(zero)」里按「先左后右、先外层后内层」出现三次——
+                    //   ① add 的第一个参数   ② succ(zero) 里的   ③ 右边 succ(zero) 里的
+                    // 只换第 ③ 个 → add(zero, succ(zero)) = succ(add(zero, zero))。
+                    goal: rw[sym[add_zero_left[y: zero]], add_succ_zero][3];
+                };
+                base: base_hyp.goal;
+                // 内层 step：假设 add(u, succ(zero)) = succ(add(u, zero))，
+                //            要证 add(succ(u), succ(zero)) = succ(add(succ(u), zero))
+                step_hyp: assume belong(u, Nat) & (add(u, succ(zero)) = succ(add(u, zero))) {
+                    ih: right[step_hyp];                  // add(u, succ(zero)) = succ(add(u, zero))
+                    unfold: add_succ_left[a: u][b: succ(zero)];   // add(succ(u), succ(zero)) = succ(add(u, succ(zero)))
+                    after_ih: rw[ih, unfold];             // → add(succ(u), succ(zero)) = succ(succ(add(u, zero)))
+                    fold: add_succ_left[a: u][b: zero];   // add(succ(u), zero) = succ(add(u, zero))，反向用
+                    goal: rw[sym[fold], after_ih];        // → succ(add(succ(u), zero))，正是 P'(succ(u))
+                };
+                step: step_hyp.goal;
+            };
+        };
+        base: zero_w_hyp.zero_w_u;
+
+        // ---------- step：w -> succ(w) ----------
+        // 在「P(w)：对任意 u 成立」的前提下，证 P(succ(w)) = any u { add(u, succ(succ(w))) = succ(add(u, succ(w))) }
+        succ_w_hyp: assume belong(w, Nat) & (any u { belong(u, Nat) -> add(u, succ(w)) = succ(add(u, w)) }) {
+            succ_w_u: ind[u] {
+                // 内层 base：要 add(zero, succ(succ(w))) = succ(add(zero, succ(w)))
+                base_hyp: assume belong(zero, Nat) {
+                    add_succ_succ_w: add_zero_left[y: succ(succ(w))];   // add(zero, succ(succ(w))) = succ(succ(w))
+                    // 把右边内层的 succ(w) 换成 add(zero, succ(w))。
+                    // 下标 [2]：succ(w) 在「add(zero, succ(succ(w))) = succ(succ(w))」里出现两次——
+                    //   ① 左边 add 第二个参数 succ(succ(w)) 的内层   ② 右边 succ(succ(w)) 的内层
+                    // 换第 ② 个 → add(zero, succ(succ(w))) = succ(add(zero, succ(w)))。（w 是普通变量，不会被误换）
+                    goal: rw[sym[add_zero_left[y: succ(w)]], add_succ_succ_w][2];
+                };
+                base: base_hyp.goal;
+                // 内层 step：要证 add(succ(u), succ(succ(w))) = succ(add(succ(u), succ(w)))
+                step_hyp: assume belong(u, Nat) & (add(u, succ(succ(w))) = succ(add(u, succ(w)))) {
+                    ih: right[step_hyp];
+                    unfold: add_succ_left[a: u][b: succ(succ(w))];
+                    after_ih: rw[ih, unfold];                 // → succ(succ(add(u, succ(w))))
+                    fold: add_succ_left[a: u][b: succ(w)];
+                    goal: rw[sym[fold], after_ih];            // → succ(add(succ(u), succ(w)))
+                };
+                step: step_hyp.goal;
+            };
+        };
+        step: succ_w_hyp.succ_w_u;
+    };
+    qed by_w;
+};
+
+
+// =====================================================================
+// 定理 add_comm：加法交换律
+//     add_comm = any x { belong(x, Nat) -> any y { belong(y, Nat) -> add(x, y) = add(y, x) } }
+// 对 x 归纳，P(x) = any y { belong(y, Nat) -> add(x, y) = add(y, x) }。
+// base 和 step 都要给出「对任意 y」的版本，所以各自再套一层 ind[y]。
+// =====================================================================
+prop add_comm any x { belong(x, Nat) -> any y { belong(y, Nat) -> add(x, y) = add(y, x) } };
+proof add_comm {
+    by_x: ind[x] {
+        // ---------- base：x = zero ----------
+        // 要证 P(zero) = any y { belong(y,Nat) -> add(zero,y) = add(y,zero) }，对 y 归纳：
+        zero_x_hyp: assume belong(zero, Nat) {
+            zero_x_y: ind[y] {
+                // 内层 base：add(zero, zero) = add(zero, zero)，两边一模一样。
+                // （refl 的参数是「项」不是等式：refl[t] 得到 t = t）
+                base_hyp: assume belong(zero, Nat) {
+                    goal: refl[add(zero, zero)];
+                };
+                base: base_hyp.goal;
+                // 内层 step：假设 add(zero,y) = add(y,zero)，证 add(zero, succ(y)) = add(succ(y), zero)
+                step_hyp: assume belong(y, Nat) & (add(zero, y) = add(y, zero)) {
+                    y_nat: left[step_hyp];                       // belong(y, Nat)
+                    ih: right[step_hyp];                         // add(zero,y) = add(y,zero)
+                    unfold: add_zero_left[y: succ(y)];           // add(zero, succ(y)) = succ(y)
+                    // 引理 add_zero_right 已经证完，可以直接当前提用：[y: y] 代入得到 add(y,zero) = y
+                    add_y_zero: apply[add_zero_right[y: y], y_nat];
+                    // 要的是 succ(add(y,zero))，所以用 sym[add_y_zero]（即 y = add(y,zero)）把右边那个 y 换掉。
+                    // 下标 [2]：y 在「add(zero, succ(y)) = succ(y)」里出现两次——
+                    //   ① 左边 succ(y) 里的   ② 右边 succ(y) 里的
+                    // 只换第 ② 个 → add(zero, succ(y)) = succ(add(y, zero))。
+                    // （不加下标会两个都换，左边变成 add(zero, succ(add(y,zero)))，就不是我们要的了。）
+                    after_lemma: rw[sym[add_y_zero], unfold][2];
+                    fold: add_succ_left[a: y][b: zero];          // add(succ(y), zero) = succ(add(y, zero))，反向用
+                    goal: rw[sym[fold], after_lemma];          // → add(zero, succ(y)) = add(succ(y), zero)，即 P(succ(y))
+                };
+                step: step_hyp.goal;
+            };
+        };
+        base: zero_x_hyp.zero_x_y;
+
+        // ---------- step：x -> succ(x) ----------
+        // 假设 belong(x,Nat) 与 P(x)（对任意 y：add(x,y) = add(y,x)），
+        // 要证 P(succ(x)) = any y { belong(y,Nat) -> add(succ(x),y) = add(y,succ(x)) }，对 y 归纳：
+        succ_x_hyp: assume belong(x, Nat) & (any y { belong(y, Nat) -> add(x, y) = add(y, x) }) {
+            succ_x_y: ind[y] {
+                // 内层 base：要 add(succ(x), zero) = add(zero, succ(x))
+                base_hyp: assume belong(zero, Nat) {
+                    x_nat: left[succ_x_hyp];                     // belong(x, Nat)
+                    unfold: add_succ_left[a: x][b: zero];        // add(succ(x), zero) = succ(add(x, zero))
+                    add_x_zero: apply[add_zero_right[y: x], x_nat];   // add(x, zero) = x
+                    after_lemma: rw[add_x_zero, unfold];       // → add(succ(x), zero) = succ(x)
+                    add_zero_succ_x: add_zero_left[y: succ(x)];  // add(zero, succ(x)) = succ(x)，反向用
+                    // 下标 [2]：succ(x) 在「add(succ(x), zero) = succ(x)」里出现两次——
+                    //   ① 左边 add 第一个参数   ② 右边
+                    // 换第 ② 个 → add(succ(x), zero) = add(zero, succ(x))
+                    goal: rw[sym[add_zero_succ_x], after_lemma][2];
+                };
+                base: base_hyp.goal;
+
+                // 内层 step：假设 add(succ(x), y) = add(y, succ(x))，
+                //            证 add(succ(x), succ(y)) = add(succ(y), succ(x))
+                // 思路：把两边分别化成 succ(succ(add(x, y)))，再对齐。
+                step_hyp: assume belong(y, Nat) & (add(succ(x), y) = add(y, succ(x))) {
+                    x_nat: left[succ_x_hyp];                     // belong(x, Nat)
+                    y_nat: left[step_hyp];                       // belong(y, Nat)
+
+                    // ---- 左边：add(succ(x), succ(y)) → succ(succ(add(x, y))) ----
+                    unfold_left: add_succ_left[a: x][b: succ(y)];          // = succ(add(x, succ(y)))
+                    // 要用 add_succ_right 把 add(x, succ(y)) 化成 succ(add(x, y))。
+                    // 但它的量词 u 藏在 -> 后面，不能直接写 add_succ_right[u: x]（会报「找不到量词变量 u」），
+                    // 所以先 apply 剥掉前面那层蕴含，再实例化：
+                    right_lemma_at_y: add_succ_right[w: y];                // belong(y,Nat) -> any u { ... }
+                    right_lemma_u: apply[right_lemma_at_y, y_nat];         // any u { belong(u,Nat) -> add(u,succ(y)) = succ(add(u,y)) }
+                    right_lemma_at_x: right_lemma_u[u: x];                 // belong(x,Nat) -> add(x,succ(y)) = succ(add(x,y))
+                    add_x_succ_y: apply[right_lemma_at_x, x_nat];          // add(x, succ(y)) = succ(add(x, y))
+                    left_chain: rw[add_x_succ_y, unfold_left];             // 左边 = succ(succ(add(x, y)))
+
+                    // 再用 P(x) 的实例 add(x,y) = add(y,x) 换掉 add(x,y)
+                    ih_x: right[succ_x_hyp];                               // any y { belong(y,Nat) -> add(x,y) = add(y,x) }
+                    ih_x_at_y: ih_x[y: y];                                 // belong(y,Nat) -> add(x,y) = add(y,x)
+                    add_y_x: apply[ih_x_at_y, y_nat];                      // add(x, y) = add(y, x)
+                    left_done: rw[add_y_x, left_chain];                    // 左边 = succ(succ(add(y, x)))
+
+                    // ---- 右边：add(succ(y), succ(x)) 也化成 succ(succ(add(y, x))) ----
+                    unfold_right: add_succ_left[a: y][b: succ(x)];         // = succ(add(y, succ(x)))
+                    // 同样绕开量词位置：先 [w: x]，用 x_nat 剥蕴含，再 [u: y]
+                    right_lemma_at_x2: add_succ_right[w: x];               // belong(x,Nat) -> any u { ... }
+                    right_lemma_x_u: apply[right_lemma_at_x2, x_nat];      // any u { ... }
+                    right_lemma_x_at_y: right_lemma_x_u[u: y];             // belong(y,Nat) -> add(y,succ(x)) = succ(add(y,x))
+                    add_y_succ_x: apply[right_lemma_x_at_y, y_nat];        // add(y, succ(x)) = succ(add(y, x))
+                    right_chain: rw[add_y_succ_x, unfold_right];           // 右边 = succ(succ(add(y, x)))
+
+                    // left_done 说「左边 = succ(succ(add(y,x)))」，right_chain 说「右边 = succ(succ(add(y,x)))」。
+                    // 把 right_chain 反过来代进 left_done，两边就接上了。
+                    goal: rw[sym[right_chain], left_done];                 // add(succ(x), succ(y)) = add(succ(y), succ(x))
+                };
+                step: step_hyp.goal;
+            };
+        };
+        step: succ_x_hyp.succ_x_y;
+    };
+    qed by_x;
+};

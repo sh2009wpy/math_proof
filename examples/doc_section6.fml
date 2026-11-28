@@ -1,0 +1,35 @@
+// FML_GRAMMAR.md §6 的完整例子：any x { belong(x,Nat) -> add(x,zero) = x }
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+prop h1 belong(zero, Nat);
+prop h2 any x { belong(x, Nat) -> belong(succ(x), Nat) };
+
+prop h3 any y { add(zero, y) = y };
+prop h4 any x { any y { add(succ(x), y) = succ(add(x, y)) } };
+
+axiom: h1, h2, h3, h4;
+
+prop p any x { belong(x, Nat) -> add(x, zero) = x };
+
+proof p {
+    // base : belong(zero,Nat) -> add(zero,zero) = zero
+    b0: assume belong(zero, Nat) {
+        a0: h3[y: zero];
+    };
+
+    i: ind[x] {
+        base: b0.a0;
+        s0: assume belong(x, Nat) & (add(x, zero) = x) {
+            ax: left[s0];
+            ih: right[s0];
+            e2: h4[y: zero][x: x];
+            r1: rw[ih, e2];
+        };
+        step: s0.r1;
+    };
+    qed i;
+};

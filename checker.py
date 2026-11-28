@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""FML 证明检查器（v1.0）
+"""FML 证明检查器
 
 按 FML_GRAMMAR.md 实现：一阶证明语言（带等式与归纳）。
 
 用法:
     python checker.py <文件.fml>        # 检查，成功返回 0，报错返回 1
+    python checker.py --version         # 打印版本号
 
 实现说明见 README.md。
 """
@@ -15,6 +16,12 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 from typing import Optional
+
+#: 检查器自身的版本（语义化版本号，见 CHANGELOG.md）
+__version__ = "0.1.0"
+
+#: 实现的 FML 语言规范版本（见 FML_GRAMMAR.md）
+__language_version__ = "1.0"
 
 
 # ============================================================
@@ -1220,8 +1227,13 @@ def check_source(src, filename="<字符串>"):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[1] in ("--version", "-V"):
+        print("fml-checker %s（FML 语言规范 v%s）"
+              % (__version__, __language_version__))
+        return 0
     if len(argv) != 2:
         print("用法: python checker.py <文件.fml>")
+        print("      python checker.py --version")
         return 2
     path = argv[1]
     with open(path, "r", encoding="utf-8") as fh:

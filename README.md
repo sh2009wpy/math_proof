@@ -1,10 +1,13 @@
 # FML 证明检查器
 
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
 ![Tests](https://img.shields.io/badge/tests-33%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
+
+> 检查器 **v0.1.0** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
 - 单文件 `checker.py`，1200 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
@@ -43,6 +46,7 @@ python checker.py examples/doc_section2.fml      # 文档 §2 的小例子
 python checker.py examples/doc_section6.fml      # 带归纳的完整例子
 python checker.py examples/comm_add.fml          # 加法交换律（可读版，88 步）
 python checker.py examples/comm_add_compact.fml  # 加法交换律（压缩版，50 步）
+python checker.py --version                      # fml-checker 0.1.0（FML 语言规范 v1.0）
 python tests.py                                  # 全部自测（33 条）
 ```
 
@@ -159,6 +163,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 ```
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
+CHANGELOG.md                # 更新记录（检查器版本 0.1.0）
 tests.py                    # 33 条自测，含各种应当报错的用例
 examples/
   doc_section2.fml          # 文档 §2 的小例子
@@ -186,6 +191,15 @@ $ python tests.py
 ```
 
 33 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
+
+## 版本
+
+| | 版本 | 说明 |
+|---|---|---|
+| 检查器 | **v0.1.0** | 首个可用版本：等式与归纳都能查，33/33 自测通过；`python checker.py --version` 可查 |
+| FML 语言规范 | **v1.0** | 见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)，与检查器版本独立演进 |
+
+两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。
 
 ## 许可
 

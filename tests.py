@@ -186,6 +186,60 @@ proof g {
 };
 """, True),
 
+    case("rename 改内层量词（不是最外层那个）", """
+pred P: 2;
+prop h any x { any y { P(x, y) } };
+prop g any x { any w { P(x, w) } };
+proof g {
+    a: rename[h, y, w];
+    qed a;
+};
+""", True),
+
+    case("rename 改中间层的量词", """
+pred P: 3;
+prop h any x { any y { any z { P(x, y, z) } } };
+prop g any x { any w { any z { P(x, w, z) } } };
+proof g {
+    a: rename[h, y, w];
+    qed a;
+};
+""", True),
+
+    case("rename 配合实例化避开变量捕获", """
+pred P: 2;
+prop h any x { any y { P(x, y) } };
+prop g any y { any w { P(y, w) } };
+proof g {
+    r: rename[h, y, w];
+    a: r[x: y];
+    qed a;
+};
+""", True),
+
+    case("rename 的新名字可以正是目标拆出来的变量名", """
+pred P: 1;
+prop h any x { P(x) };
+prop g any y { P(y) };
+proof g {
+    a: rename[h, x, y];
+    qed a;
+};
+""", True),
+
+    case("rename 允许改 -> 右边的量词", """
+func a: 0;
+pred P: 1;
+pred Q: 1;
+prop h P(a) -> any x { Q(x) };
+axiom: h;
+prop g P(a) -> any w { Q(w) };
+proof g {
+    a1: rename[h, x, w];
+    qed a1;
+};
+""", True),
+
     case("目标带 any 时直接证（§5.12）", NAT + """
 prop h2 any x { belong(x, Nat) -> belong(succ(x), Nat) };
 axiom: h2;
@@ -328,14 +382,55 @@ proof g {
 };
 """, False, "变量捕获"),
 
-    case("报错：rename 的新名字被占用", NAT + """
+    case("报错：rename 的新名字会撞车", """
+pred P: 2;
+prop h any x { any z { P(x, z) } };
+prop g any q { any z { P(q, z) } };
+proof g {
+    a: rename[h, x, z];
+    qed a;
+};
+""", False, "改名会撞车"),
+
+    case("报错：rename 的新名字和声明重名", NAT + """
 prop h any x { belong(x, Nat) };
-prop g any y { belong(y, Nat) };
+prop g any z { belong(z, Nat) };
+proof g {
+    a: rename[h, x, succ];
+    qed a;
+};
+""", False, "和已声明的名字重了"),
+
+    case("报错：rename 找不到绑定变量", """
+pred P: 1;
+func a: 0;
+prop h P(a);
+prop g P(a);
+proof g {
+    b: rename[h, x, y];
+    qed b;
+};
+""", False, "找不到绑定变量"),
+
+    case("报错：rename 新旧名字相同", """
+pred P: 1;
+prop h any x { P(x) };
+prop g any x { P(x) };
+proof g {
+    a: rename[h, x, x];
+    qed a;
+};
+""", False, "新旧名字相同"),
+
+    case("报错：rename 会造成和里层重名", """
+pred P: 2;
+prop h any x { any y { P(x, y) } };
+prop g any y { any y { P(y, y) } };
 proof g {
     a: rename[h, x, y];
     qed a;
 };
-""", False, "已经被占用"),
+""", False, "改名会撞车"),
 
     case("报错：谓词元数不对", NAT + """
 prop p belong(zero);

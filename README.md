@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-![Tests](https://img.shields.io/badge/tests-34%20passed-success)
+![Tests](https://img.shields.io/badge/tests-43%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
@@ -12,7 +12,7 @@
 - 单文件 `checker.py`，1200 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
 - 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
-- 自带 34 条自测；`examples/` 里有从文档例子到**加法交换律**、**加法消去律**的完整证明
+- 自带 43 条自测；`examples/` 里有从文档例子到**加法交换律**、**加法消去律**的完整证明
 
 ```console
 $ python checker.py examples/doc_section2.fml
@@ -48,7 +48,7 @@ python checker.py examples/comm_add.fml          # 加法交换律（可读版�
 python checker.py examples/comm_add_compact.fml  # 加法交换律（压缩版，50 步）
 python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ 单射公理）
 python checker.py --version                      # fml-checker 0.1.0（FML 语言规范 v1.0）
-python tests.py                                  # 全部自测（34 条）
+python tests.py                                  # 全部自测（43 条）
 ```
 
 要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
@@ -136,7 +136,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 | 等式重写 | `rw[eq, 步骤]`、`rw[eq, 步骤][2, 4]` | 默认替换全部出现，可指定第几个 |
 | 等式对调 / 反射 | `sym[eq]`、`refl[项]` | 不用前提 |
 | 合取 | `left[..]`、`right[..]`、`and[.., ..]` | 拆分与合并 |
-| 变量改名 | `rename[命题, x, y]` | 主动避开变量捕获 |
+| 变量改名 | `rename[命题, x, y]` | 任意一层的绑定变量都能改，主动避开变量捕获 |
 | 蕴含引入 | `assume A { … };` → `块.步骤` | 整块等于 `A -> 步骤` |
 | 归纳 | `ind[x] { base: …; step: … };` | 结果 `any x { belong(x,Nat) -> P(x) }` |
 | 收尾 | `qed 名字;` | 与目标结构比对 |
@@ -175,7 +175,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
 CHANGELOG.md                # 更新记录（检查器版本 0.1.0）
-tests.py                    # 34 条自测，含各种应当报错的用例
+tests.py                    # 43 条自测，含各种应当报错的用例
 examples/
   doc_section2.fml          # 文档 §2 的小例子
   doc_section6.fml          # 文档 §6 的归纳例子
@@ -199,16 +199,16 @@ examples/
 
 ```console
 $ python tests.py
-通过 34 / 34
+通过 43 / 43
 ```
 
-34 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
+43 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
 
 ## 版本
 
 | | 版本 | 说明 |
 |---|---|---|
-| 检查器 | **v0.1.0** | 首个可用版本：等式与归纳都能查，34/34 自测通过；`python checker.py --version` 可查 |
+| 检查器 | **v0.1.0** | 首个可用版本：等式与归纳都能查（发布时 34 条自测全过）；`python checker.py --version` 可查 |
 | FML 语言规范 | **v1.0** | 见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)，与检查器版本独立演进 |
 
 两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。

@@ -260,6 +260,64 @@ def subst(f, var, repl, line=None, col=None):
     raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
 
 
+def names_in_formula(f, acc=None):
+    """公式里出现过的所有名字：项名（常量 / 函数）、量词变量名。
+
+    用来判断 rename 的新名字会不会撞车。故意取「出现过」的宽口径——
+    只要名字露过面就拒绝，比精确判断「自由出现」更保守，但用户一眼能看懂。
+    """
+    acc = set() if acc is None else acc
+    if isinstance(f, FAtom):
+        for t in f.args:
+            free_vars_term(t, acc)
+    elif isinstance(f, FEq):
+        free_vars_term(f.lhs, acc)
+        free_vars_term(f.rhs, acc)
+    elif isinstance(f, FNot):
+        names_in_formula(f.sub, acc)
+    elif isinstance(f, (FAnd, FOr, FImp)):
+        names_in_formula(f.a, acc)
+        names_in_formula(f.b, acc)
+    elif isinstance(f, FAny):
+        acc.add(f.var)
+        names_in_formula(f.body, acc)
+    return acc
+
+
+def rename_bound_variable(f, old, new, line, col):
+    """把公式里**第一处** `any old` 的绑定变量改名为 `new`。
+
+    返回 (新公式, 是否找到)。找到的位置按「从外到内、从左到右」算，
+    遇到 `any old` 就是它（内层同名的会被外层遮蔽，不去动）。
+    """
+    if isinstance(f, FAny):
+        if f.var == old:
+            if new in names_in_formula(f.body):
+                raise FmlError(
+                    "改名会撞车：%s 已经出现在 %s 里面，"
+                    "换过去要么捕获变量、要么和里面那层重名；请另挑一个名字"
+                    % (new, render(f)), line, col)
+            return FAny(new, subst(f.body, old, Term(new), line, col)), True
+        body, found = rename_bound_variable(f.body, old, new, line, col)
+        if not found:
+            return f, False
+        return FAny(f.var, body), True
+    if isinstance(f, FNot):
+        sub, found = rename_bound_variable(f.sub, old, new, line, col)
+        if not found:
+            return f, False
+        return FNot(sub), True
+    if isinstance(f, (FAnd, FOr, FImp)):
+        left, found = rename_bound_variable(f.a, old, new, line, col)
+        if found:
+            return type(f)(left, f.b), True
+        right, found = rename_bound_variable(f.b, old, new, line, col)
+        if not found:
+            return f, False
+        return type(f)(f.a, right), True
+    return f, False
+
+
 # ============================================================
 # AST：声明与步骤
 # ============================================================
@@ -1071,17 +1129,18 @@ class Checker:
             f = self.eval_arg(act.args[0], scope, line, col)
             x = self.arg_name(act.args[1], line, col, "rename 的旧变量名")
             y = self.arg_name(act.args[2], line, col, "rename 的新变量名")
-            if not isinstance(f, FAny) or f.var != x:
-                raise FmlError(
-                    "%s 不是 %s 的最外层绑定变量（最外层是 %s）"
-                    % (x, render(f), render(f)), line, col)
             if x == y:
                 raise FmlError("rename 的新旧名字相同，等于没改", line, col)
             prog = self.prog
-            if (y in prog.funcs or y in prog.preds or y in prog.props
-                    or y in scope.local_names()):
-                raise FmlError("rename 的新名字 %s 已经被占用" % y, line, col)
-            return FAny(y, subst(f.body, x, Term(y), line, col))
+            if (y in prog.funcs or y in prog.preds or y in prog.props):
+                raise FmlError(
+                    "rename 的新名字 %s 和已声明的名字重了" % y, line, col)
+            renamed, found = rename_bound_variable(f, x, y, line, col)
+            if not found:
+                raise FmlError(
+                    "rename 找不到绑定变量 %s：%s 里没有用 any 绑住它的量词"
+                    % (x, render(f)), line, col)
+            return renamed
 
         raise FmlError("动作 %s 不能出现在这里" % k, line, col)
 

@@ -8,5 +8,3 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
-# 本地临时样例（故意留错的那个演示文件，不想进仓库就放着）
-bug_demo.fml

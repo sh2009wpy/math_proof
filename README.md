@@ -1,60 +1,192 @@
 # FML 证明检查器
 
-按 [`FML_GRAMMAR.md`](FML_GRAMMAR.md) v1.0 写的一阶证明检查器（带等式与归纳）。
-纯 Python，无第三方依赖，单文件 `checker.py`。
+![Python](https://img.shields.io/badge/python-3.7%2B-blue)
+![Dependencies](https://img.shields.io/badge/dependencies-none-success)
+![Tests](https://img.shields.io/badge/tests-33%20passed-success)
+
+一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
+
+- 单文件 `checker.py`，1200 余行，**只用标准库**，不需要 pip install 任何东西
+- 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
+- 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
+- 自带 33 条自测；`examples/` 里有从文档例子到**加法交换律**的完整证明
+
+```console
+$ python checker.py examples/doc_section2.fml
+✓ 全部通过：examples/doc_section2.fml
+```
+
+把上面 `rw[h3, b]` 的两个参数写反成 `rw[b, h3]`，就会得到：
+
+```console
+第 19 行第 5 列: [doc_section2.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
+```
+
+## 为什么写这个
+
+形式化证明工具（Coq / Lean / Isabelle）当然强大，但它们的证明脚本里塞满了自动化策略，读的人很难判断「这一步到底用了哪条规则」。
+这个项目反过来：**每个步骤都只允许产生一条公式**，`qed` 时拿目标逐字比对，其余什么都不做。代价是证明写得长，好处是——
+
+- 任何一步都能人工复核；
+- 检查器本身可以被读完（1200 行，无依赖）；
+- 报错信息就是学习材料。
+
+它更像「一阶逻辑的汇编器」：把每一步摊开写，而不是替你猜。
+
+## 快速开始
 
 ```bash
-python checker.py examples/doc_section2.fml     # 检查一个文件
-python checker.py examples/comm_add.fml         # 加法交换律（可读版，逐步骤展开）
-python checker.py examples/comm_add_compact.fml # 加法交换律（压缩版，靠动作嵌套，50 步）
-python tests.py                                 # 跑全部自测
+git clone https://github.com/sh2009wpy/math_proof.git
+cd math_proof
+
+python checker.py examples/doc_section2.fml      # 文档 §2 的小例子
+python checker.py examples/doc_section6.fml      # 带归纳的完整例子
+python checker.py examples/comm_add.fml          # 加法交换律（可读版，88 步）
+python checker.py examples/comm_add_compact.fml  # 加法交换律（压缩版，50 步）
+python tests.py                                  # 全部自测（33 条）
 ```
 
-## 代码结构
+要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
 
-| 部分 | 位置 | 作用 |
+## 语言长什么样
+
+`examples/doc_section2.fml` 全文，证的是 `belong(one, Nat)`：
+
+```fml
+func Nat: 0;                // 0 元函数 = 常量
+func zero: 0;
+func one: 0;
+func succ: 1;               // 1 元函数
+pred belong: 2;             // 2 元谓词
+
+prop h1 belong(zero, Nat);
+prop h2 any x { belong(x, Nat) -> belong(succ(x), Nat) };
+prop h3 succ(zero) = one;
+axiom: h1, h2, h3;
+
+prop p1 belong(one, Nat);   // 要证的目标
+
+proof p1 {
+    a: h2[x: zero];         // ∀x. belong(x,Nat) -> belong(succ(x),Nat)  实例化 x:=zero
+    b: apply[a, h1];        // 假言推理，得 belong(succ(zero), Nat)
+    c: rw[h3, b];           // 用 succ(zero) = one 重写，得 belong(one, Nat)
+    qed c;
+};
+```
+
+核心约定一句话：**一个步骤就是一条公式**。`c: rw[h3, b];` 不是在“执行重写”，而是把「`belong(one, Nat)` 成立」这条命题命名为 `c`。
+所以动作之间可以嵌套——内层先算出公式，当外层的参数：
+
+```fml
+rw[sym[h3], b]              // 反向用等式
+apply[a, apply[b, h1]]      // 嵌套的假言推理
+rw[h4[a: x][b: zero], b]    // 实例化后直接当参数
+```
+
+想自己写一个证明，只要四步：
+
+1. 用 `func` / `pred` 声明函数和谓词的元数；
+2. 把前提写成 `prop`，需要当公理的列进 `axiom:`；
+3. 把要证的结论也声明成 `prop`，再写 `proof 名字 { … }`，**每行一个动作**，每个动作产出一条公式；
+4. 最后 `qed 最后一步的名字;`——它会和结论逐字比对。
+
+写错了不用猜：报错会告诉你哪一行、期望什么、你实际给了什么。
+
+## 能证到什么程度
+
+`examples/comm_add.fml` 是**加法交换律**的完整证明，从四条公理出发：
+
+```
+zero_is_nat, succ_closes_nat, add_zero_left, add_succ_left
+                              ↓
+add_zero_right      add(y, zero) = y                 （对 y 归纳）
+add_succ_right      add(u, succ(w)) = succ(add(u, w)) （对 w 归纳 + 内层对 u 归纳）
+                              ↓
+add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对 y 归纳）
+```
+
+同一套思路有两个版本，可以对照着读：
+
+| 文件 | 步骤 | 风格 |
 |---|---|---|
-| 词法 | `lex` | 切 token，每个 token 带行列号，报错全靠它 |
-| 语法 | `Parser` | 声明层 + 项/公式的递归下降，`->` 右结合 |
-| AST | `Term` / `FAtom` / `FEq` / `FAnd` / `FOr` / `FImp` / `FNot` / `FAny` | 全是不可变数据类，直接结构比较 |
-| 名字检查 | `check_term` / `check_formula` | 谓词元数、函数元数、未声明名字 |
-| 作用域 | `Scope` / `AssumeBlock` | 步骤名、假设块、量词变量，内层遮蔽外层 |
-| 检查 | `Checker` | 每个动作算出「一条公式」，`qed` 与目标比对 |
+| [`examples/comm_add.fml`](examples/comm_add.fml) | 88 | 每步一行、含义清晰，适合读思路 |
+| [`examples/comm_add_compact.fml`](examples/comm_add_compact.fml) | 50 | 能嵌套的全嵌套，不给中间结果起名字 |
 
-**核心约定**：一个步骤就是一条公式。`c: rw[h3, b];` 不是「执行重写」，而是
-「`belong(one,Nat)` 成立」这条命题被命名为 `c`。所以动作之间可以嵌套
-（`apply[apply[a, h1], h1]`、`apply[a, apply[b, h1]]`、`rw[sym[h3], b]`），实现上就是纯函数求值。
+## 支持的动作
 
-## 文档没说死的地方，我这样定的
-
-| 问题 | 选择 | 理由 |
+| 动作 | 形式 | 说明 |
 |---|---|---|
-| `qed` 的「字面相同」 | 结构比较，忽略多余圆括号与空白 | 解析时圆括号就被丢弃，`(A -> B)` 与 `A -> B` 视为同一公式 |
-| `apply` 的前提 | 名字、`h[x: t]`、嵌套动作都行；纯 `prop` 声明不行 | 步骤就是公式，前提位置同样按纯函数求值；但「只是声明、没证过」的东西不能当前提 |
-| `rw` 的「第几个出现」 | 先左后右、先外层后内层；匹配上就不再往里面钻 | 否则 `succ(succ(zero))` 会被数成好几处，`[2, 4]` 的结果会飘 |
-| 实例化多层 `[y: zero][x: x]` | 从外往里找**绑定该名字**的那层量词，中间的 `any` 先留着 | 文档 §5.2/§6 的写法是外层 `any x`、内层 `any y`，却先给 `y` 赋值 |
-| 变量捕获 | 检查到就报错，不自动改名 | §7.4 明说「检查到就报错」，用户先用 `rename` |
-| 证过的 `prop` 能不能当前提 | 能（`proof` 通过后当成公理那样用），但必须写在用它的证明之前 | 否则多引理的证明没法复用，只能全塞进一个大归纳 |
-| `h.a` | **按名字取**，`h.` 后面写哪一步就取哪一步；`h` 单独出现等于那条假设本身 | `a` 是用户自己写的步骤名，不存在「默认最后一步」 |
-| `h.a` 前向引用 | 不允许（引用还没算出来的步骤会报错） | 否则会出现循环 |
-| 嵌套 `assume` 的跨层点号 | `h1.h2.a` = `h1.hyp -> (h2.hyp -> a)` | §5.9 的点号规则自然推广 |
-| `ind` 的 `belong/zero/succ/Nat` | 按名字硬查找，缺了报错 | §5.10 就是这么规定的 |
-| `ind[x]` 的 `x` 和目标的 `any x` 同名 | 允许（视为遮蔽） | 文档 §6 的完整例子就是这么写的 |
-| `qed i` 而目标是 `any x {...}` | 两边都剥掉同名的这一层 `any x` 再比 | §6 的完整例子需要这样 |
-| 前置引用（后面才声明的公理/命题） | 不支持，报错 | §7.7 未定，取严格的一侧 |
-| 一条命题既公理又有 `proof` | 允许 | §7.8 未定，无害 |
+| 引用 / 实例化 | `h`、`h[x: zero]`、`h[y: zero][x: x]` | 多层实例化从左往右剥 |
+| 蕴含消去 | `apply[A -> B, A]` | 前提可以是名字、实例化名或嵌套动作 |
+| 等式重写 | `rw[eq, 步骤]`、`rw[eq, 步骤][2, 4]` | 默认替换全部出现，可指定第几个 |
+| 等式对调 / 反射 | `sym[eq]`、`refl[项]` | 不用前提 |
+| 合取 | `left[..]`、`right[..]`、`and[.., ..]` | 拆分与合并 |
+| 变量改名 | `rename[命题, x, y]` | 主动避开变量捕获 |
+| 蕴含引入 | `assume A { … };` → `块.步骤` | 整块等于 `A -> 步骤` |
+| 归纳 | `ind[x] { base: …; step: … };` | 结果 `any x { belong(x,Nat) -> P(x) }` |
+| 收尾 | `qed 名字;` | 与目标结构比对 |
 
-## 尚未实现（对应文档 §7.3）
+详细规则（含边界情况与理由）见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md) 第 5 节。
 
-`|` 的引入与消去、矛盾消去、否定规则都还缺，所以目前只认一个构造性片段。
-另外 `=` 的替换律是完全内建的：`sym`（对称）和 `refl`（反射）不用前提，
-传递律没做成单独动作——跟 §8 最后一行一致，用 `rw` 从中间项换过去就行。
+## 报错长什么样
 
-## 报错信息
-
-每条错误都带 `第 N 行第 M 列`，尽量写成「期望 X，实际是 Y」，
-比如：
+错误一律带位置和「期望 / 实际」，方便直接定位：
 
 ```
-第 12 行第 5 列: 前提对不上：需要 belong(zero, Nat)，给的是 belong(one, Nat)
+第 19 行第 5 列: [doc_section2.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
+
+第 17 行第 5 列: [doc_section2.fml] 前提对不上：需要 belong(zero, Nat)，给的是 succ(zero) = one
+
+第 20 行第 5 列: [doc_section2.fml] qed 对不上目标：
+  目标   belong(one, Nat)
+  实际   belong(succ(zero), Nat)
+
+第 9 行第 5 列: [capture.fml] 变量捕获：代入项里的 y 会被 any y 捕获；请先用 rename 把名字错开
 ```
+
+## 已知限制
+
+诚实列一下，全部对应 `FML_GRAMMAR.md` 第 7 节：
+
+- **只有构造性片段**：`|` 的引入/消去、矛盾消去、否定规则都还没实现
+- **`ind` 只认 `Nat`**：归纳固定用 `belong` / `zero` / `succ` / `Nat` 这套名字，扩到别的类型要先加结构声明
+- **没有自动化**：没有等式传递动作、没有 `simp`，`rw` 要人算「第几个出现」，所以证明偏长
+- **实例化只在连续的 `any` 链里找**：量词藏在 `->` 后面时，要先 `apply` 剥一层再实例化
+- **不支持前向引用**：只能引用前面已经声明/证完的东西
+
+## 项目结构
+
+```
+checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
+FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
+tests.py                    # 33 条自测，含各种应当报错的用例
+examples/
+  doc_section2.fml          # 文档 §2 的小例子
+  doc_section6.fml          # 文档 §6 的归纳例子
+  comm_add.fml              # 加法交换律（可读版）
+  comm_add_compact.fml      # 加法交换律（压缩版）
+```
+
+`checker.py` 内部：
+
+| 部分 | 作用 |
+|---|---|
+| `lex` | 切 token，每个 token 带行列号，报错全靠它 |
+| `Parser` | 声明层 + 项 / 公式的递归下降，`->` 右结合 |
+| `Term` / `FAtom` / `FEq` / `FAnd` / `FOr` / `FImp` / `FNot` / `FAny` | 不可变数据类，直接结构比较 |
+| `check_term` / `check_formula` | 谓词元数、函数元数、未声明名字 |
+| `Scope` / `AssumeBlock` | 步骤名、假设块、量词变量，内层遮蔽外层 |
+| `Checker` | 每个动作算出一条公式，`qed` 与目标比对 |
+
+## 测试
+
+```console
+$ python tests.py
+通过 33 / 33
+```
+
+33 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
+
+## 许可
+
+尚未选择开源许可。想复用或引用的话，先开个 issue 说一声。

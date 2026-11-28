@@ -1,0 +1,77 @@
+// 加法消去律：add(x, y) = add(x, z) -> y = z
+//
+// 用到的公理比交换律多一条：
+//     succ_injective     succ(a) = succ(b) -> a = b
+// 这条在 Peano 公理里本来就有（succ 是构造子，不会撞车），这里补上它。
+//
+// 写法上的关键：句子里有三个「对任意」——x、y、z。把它们写成**连续的三层 any，
+// 中间不夹 ->**，proof 会一次性把它们拆成三个变量（见 FML_GRAMMAR §5.12）。
+// 这样只需要对真正要归纳的 x 用一次 ind，y、z 用 assume 引进即可，不必替它们各写一遍归纳。
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+prop zero_is_nat belong(zero, Nat);
+prop succ_closes_nat any x { belong(x, Nat) -> belong(succ(x), Nat) };
+prop add_zero_left any y { add(zero, y) = y };
+prop add_succ_left any a { any b { add(succ(a), b) = succ(add(a, b)) } };
+prop succ_injective any a { any b { succ(a) = succ(b) -> a = b } };
+
+axiom: zero_is_nat, succ_closes_nat, add_zero_left, add_succ_left, succ_injective;
+
+// 目标：∀x∀y∀z. x∈Nat -> y∈Nat -> z∈Nat -> add(x,y)=add(x,z) -> y=z
+prop add_cancel
+    any x { any y { any z {
+        belong(x, Nat) -> belong(y, Nat) -> belong(z, Nat) ->
+        add(x, y) = add(x, z) -> y = z
+    } } };
+
+proof add_cancel {
+    by_x: ind[x] {
+        // ---------- base：x = zero ----------
+        // 要证 belong(zero,Nat) -> （y∈Nat -> z∈Nat -> add(zero,y)=add(zero,z) -> y=z）
+        // 括号里那串就是 P(zero)，用三层 assume 一层层搭出来。
+        zero_case_hyp: assume belong(zero, Nat) {
+            y_hyp: assume belong(y, Nat) {
+                z_hyp: assume belong(z, Nat) {
+                    // 把两边的 add(zero, ·) 都拿掉，等式就变成 y = z
+                    eq_hyp: assume add(zero, y) = add(zero, z) {
+                        // add_zero_left[y: y] : add(zero,y) = y   → 左边换成 y
+                        // add_zero_left[y: z] : add(zero,z) = z   → 右边换成 z
+                        // （别用 sym：sym 版本会用 z 去换 add(zero,z) 里面的 z，越换越大）
+                        goal: rw[add_zero_left[y: z], rw[add_zero_left[y: y], eq_hyp]];
+                    };
+                };
+            };
+        };
+        // 点号一层层往上取：这块整条就是 belong(zero,Nat) -> P(zero)
+        base: zero_case_hyp.y_hyp.z_hyp.eq_hyp.goal;
+
+        // ---------- step：x -> succ(x) ----------
+        // 假设 belong(x,Nat) 与 P(x)，要证 P(succ(x))，其中
+        //     P(x) = belong(y,Nat) -> belong(z,Nat) -> add(x,y)=add(x,z) -> y=z
+        step_hyp: assume belong(x, Nat) & (belong(y, Nat) -> belong(z, Nat) -> add(x, y) = add(x, z) -> y = z) {
+            y_hyp: assume belong(y, Nat) {
+                z_hyp: assume belong(z, Nat) {
+                    eq_hyp: assume add(succ(x), y) = add(succ(x), z) {
+                        // 先用 add_succ_left 把两边的 succ(x) 提出来
+                        unfold_y: add_succ_left[a: x][b: y];      // add(succ(x), y) = succ(add(x, y))
+                        unfold_z: add_succ_left[a: x][b: z];      // add(succ(x), z) = succ(add(x, z))
+                        same_succ: rw[unfold_z, rw[unfold_y, eq_hyp]];         // succ(add(x,y)) = succ(add(x,z))
+                        // 两边都是 succ，用单射把 succ 剥掉
+                        same_add: apply[succ_injective[a: add(x, y)][b: add(x, z)], same_succ];
+                        // 交给归纳假设：P(x) 是个三层蕴含，要 apply 三次
+                        ih: right[step_hyp];
+                        ih_at_y: apply[ih, y_hyp];                          // belong(z,Nat) -> ...
+                        ih_at_z: apply[ih_at_y, z_hyp];                     // add(x,y)=add(x,z) -> y=z
+                        goal: apply[ih_at_z, same_add];                   // y = z
+                    };
+                };
+            };
+        };
+        step: step_hyp.y_hyp.z_hyp.eq_hyp.goal;
+    };
+    qed by_x;
+};

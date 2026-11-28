@@ -32,6 +32,7 @@ CASES = [
     ("文档 §6 例子（归纳）", None, True, ""),
     ("加法交换律（三层归纳 + 两条引理）", None, True, ""),
     ("加法交换律（压缩版，全靠嵌套）", None, True, ""),
+    ("加法消去律（∀ 前置 + succ 单射）", None, True, ""),
 
     # ---------------- 正例 ----------------
     case("嵌套动作 apply[apply[...], ...]", NAT + """
@@ -388,6 +389,7 @@ def main():
             for tag, fname in (("§2", "doc_section2.fml"),
                                ("§6", "doc_section6.fml"),
                                ("压缩", "comm_add_compact.fml"),
+                               ("消去律", "add_cancel.fml"),
                                ("交换律", "comm_add.fml")):
                 if tag in name:
                     break

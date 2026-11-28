@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-![Tests](https://img.shields.io/badge/tests-33%20passed-success)
+![Tests](https://img.shields.io/badge/tests-34%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
@@ -12,7 +12,7 @@
 - 单文件 `checker.py`，1200 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
 - 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
-- 自带 33 条自测；`examples/` 里有从文档例子到**加法交换律**的完整证明
+- 自带 34 条自测；`examples/` 里有从文档例子到**加法交换律**、**加法消去律**的完整证明
 
 ```console
 $ python checker.py examples/doc_section2.fml
@@ -46,8 +46,9 @@ python checker.py examples/doc_section2.fml      # 文档 §2 的小例子
 python checker.py examples/doc_section6.fml      # 带归纳的完整例子
 python checker.py examples/comm_add.fml          # 加法交换律（可读版，88 步）
 python checker.py examples/comm_add_compact.fml  # 加法交换律（压缩版，50 步）
+python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ 单射公理）
 python checker.py --version                      # fml-checker 0.1.0（FML 语言规范 v1.0）
-python tests.py                                  # 全部自测（33 条）
+python tests.py                                  # 全部自测（34 条）
 ```
 
 要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
@@ -96,6 +97,12 @@ rw[h4[a: x][b: zero], b]    // 实例化后直接当参数
 
 写错了不用猜：报错会告诉你哪一行、期望什么、你实际给了什么。
 
+> **小技巧：把 `∀` 都写在最前面。**
+> `any` 引入只能靠 `ind`（每个 `ind` 就是一次真实的归纳），所以想让 `y`、`z` 当「随便哪个」用时，
+> 把它们写成**连续的三层 `any`、中间不夹 `->`**——`proof` 会一次性把它们拆成变量，只剩真正要归纳的变量用一次 `ind`。
+> `add_cancel.fml` 就是靠这条把证明压到 20 来步；如果反过来写成
+> `any x { belong(x,Nat) -> any y { … } }`，那 `y` 也得再写一遍归纳，步数会翻好几倍。
+
 ## 能证到什么程度
 
 `examples/comm_add.fml` 是**加法交换律**的完整证明，从四条公理出发：
@@ -115,6 +122,10 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 |---|---|---|
 | [`examples/comm_add.fml`](examples/comm_add.fml) | 88 | 每步一行、含义清晰，适合读思路 |
 | [`examples/comm_add_compact.fml`](examples/comm_add_compact.fml) | 50 | 能嵌套的全嵌套，不给中间结果起名字 |
+
+另外 [`examples/add_cancel.fml`](examples/add_cancel.fml) 证了**加法消去律**
+`add(x, y) = add(x, z) -> y = z`：多一条公理 `succ_injective`（`succ` 不撞车），
+只对 `x` 归纳一次，两个下标变量的 `∀` 靠「写在最前面」交给 `proof` 自动拆开。
 
 ## 支持的动作
 
@@ -164,12 +175,13 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
 CHANGELOG.md                # 更新记录（检查器版本 0.1.0）
-tests.py                    # 33 条自测，含各种应当报错的用例
+tests.py                    # 34 条自测，含各种应当报错的用例
 examples/
   doc_section2.fml          # 文档 §2 的小例子
   doc_section6.fml          # 文档 §6 的归纳例子
   comm_add.fml              # 加法交换律（可读版）
   comm_add_compact.fml      # 加法交换律（压缩版）
+  add_cancel.fml            # 加法消去律
 ```
 
 `checker.py` 内部：
@@ -187,16 +199,16 @@ examples/
 
 ```console
 $ python tests.py
-通过 33 / 33
+通过 34 / 34
 ```
 
-33 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
+34 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
 
 ## 版本
 
 | | 版本 | 说明 |
 |---|---|---|
-| 检查器 | **v0.1.0** | 首个可用版本：等式与归纳都能查，33/33 自测通过；`python checker.py --version` 可查 |
+| 检查器 | **v0.1.0** | 首个可用版本：等式与归纳都能查，34/34 自测通过；`python checker.py --version` 可查 |
 | FML 语言规范 | **v1.0** | 见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)，与检查器版本独立演进 |
 
 两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。

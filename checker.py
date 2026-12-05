@@ -994,7 +994,6 @@ class Checker:
         self.goal_vars = set()       # 目标里被 any 绑住的变量名
         self.qed_seen = False
         self.proven = set()          # 已经证完的 prop，可以当前提用
-        self.true_props = set()      # 当前证明里真正「握在手里」的命题名
         self.branch_stack = []      # cases 分支的 qed 记账（可嵌套）
         self.current_branch = None  # 当前在哪个分支里
 
@@ -1004,7 +1003,7 @@ class Checker:
         只认**平铺**的名字——藏在 assume 块 / ind 块里的步骤带前提，
         或者说跟当前作用域绑定，不能算无条件成立。
         """
-        return (set(self.prog.axioms) | self.proven) | self.true_props
+        return set(self.prog.axioms) | self.proven
 
     def is_established(self, name, scope):
         """这个名字是不是「实实在在握在手里」的命题。
@@ -1065,7 +1064,6 @@ class Checker:
         self.goal_inner = inner
         self.goal_vars = scope.var_names()
         self.qed_seen = False
-        self.true_props = set()
         self.run_steps(d.steps, scope, allow_qed=True)
         if not self.qed_seen:
             raise FmlError("证明 %s 里没有 qed，没法收尾" % d.name, d.line, d.col)
@@ -1211,13 +1209,6 @@ class Checker:
             raise FmlError("这里要的是一个项（不能是动作）", line, col)
         check_term(t, scope.var_names(), self.prog, line, col)
         return t
-
-    def arg_formula(self, arg, scope, line, col):
-        """取一个直接写出的公式参数（or 的目标）；写成名字就提示用名字写法。"""
-        if isinstance(arg, ArgFormula):
-            check_formula(arg.formula, scope.var_names(), self.prog, line, col)
-            return arg.formula
-        raise FmlError("这里要的是一条公式，比如 A | B", line, col)
 
     def arg_name(self, arg, line, col, what="名字"):
         if isinstance(arg, ArgName) and not arg.insts:

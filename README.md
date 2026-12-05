@@ -3,26 +3,26 @@
 ![Version](https://img.shields.io/badge/version-0.1.0-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-![Tests](https://img.shields.io/badge/tests-64%20passed-success)
+![Tests](https://img.shields.io/badge/tests-40%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
 > 检查器 **v0.1.0** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
-- 单文件 `checker.py`，1200 余行，**只用标准库**，不需要 pip install 任何东西
+- 单文件 `checker.py`，1500 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
 - 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
-- 自带 64 条自测；`examples/` 里有从文档例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
+- 自带 40 条自测，**每条只管一件事**；`examples/` 里有从文档 §6 的归纳例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
 
 ```console
-$ python checker.py examples/doc_section2.fml
-✓ 全部通过：examples/doc_section2.fml
+$ python checker.py examples/comm_add.fml
+✓ 全部通过：examples/comm_add.fml
 ```
 
 把上面 `rw[h3, b]` 的两个参数写反成 `rw[b, h3]`，就会得到：
 
 ```console
-第 19 行第 5 列: [doc_section2.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
+第 19 行第 5 列: [demo.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
 ```
 
 ## 为什么写这个
@@ -31,7 +31,7 @@ $ python checker.py examples/doc_section2.fml
 这个项目反过来：**每个步骤都只允许产生一条公式**，`qed` 时拿目标逐字比对，其余什么都不做。代价是证明写得长，好处是——
 
 - 任何一步都能人工复核；
-- 检查器本身可以被读完（1200 行，无依赖）；
+- 检查器本身可以被读完（1500 行，无依赖）；
 - 报错信息就是学习材料。
 
 它更像「一阶逻辑的汇编器」：把每一步摊开写，而不是替你猜。
@@ -42,21 +42,19 @@ $ python checker.py examples/doc_section2.fml
 git clone https://github.com/sh2009wpy/math_proof.git
 cd math_proof
 
-python checker.py examples/doc_section2.fml      # 文档 §2 的小例子
 python checker.py examples/doc_section6.fml      # 带归纳的完整例子
-python checker.py examples/comm_add.fml          # 加法交换律（可读版，88 步）
-python checker.py examples/comm_add_compact.fml  # 加法交换律（压缩版，50 步）
+python checker.py examples/comm_add.fml          # 加法交换律（88 步，逐步骤注释）
 python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ 单射公理）
 python checker.py examples/or_demo.fml           # 或的引入与消去（两个小例子）
 python checker.py --version                      # fml-checker 0.1.0（FML 语言规范 v1.0）
-python tests.py                                  # 全部自测（64 条）
+python tests.py                                  # 全部自测（40 条）
 ```
 
 要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
 
 ## 语言长什么样
 
-`examples/doc_section2.fml` 全文，证的是 `belong(one, Nat)`：
+最小的完整例子，证的是 `belong(one, Nat)`：
 
 ```fml
 func Nat: 0;                // 0 元函数 = 常量
@@ -104,6 +102,26 @@ rw[h4[a: x][b: zero], b]    // 实例化后直接当参数
 > `add_cancel.fml` 就是靠这条把证明压到 20 来步；如果反过来写成
 > `any x { belong(x,Nat) -> any y { … } }`，那 `y` 也得再写一遍归纳，步数会翻好几倍。
 
+## 「或」长什么样
+
+`examples/or_demo.fml` 演示了两种用法。**引入**：两个都写名字，有一个确实为真就够。
+
+```fml
+c: or[hS, hP];               // hS 为真 ⇒ 得 S | P（顺序照参数）
+```
+
+**消去**（分情况讨论）：目标写在步骤名后面，两支各假设一边、各自 `qed` 交代自己证到了目标。
+
+```fml
+c: R cases[hPQ] {
+    left:  lp { a: apply[hPR, lp]; qed a; };   // 假设 P，证到 R
+    right: rq { b: apply[hQR, rq]; qed b; };   // 假设 Q，证到 R
+};
+```
+
+两支的 `qed` 会**当场**和目标逐字比对，对不上就指出是 `left` 还是 `right`——
+不用等到最后才发现分情况分错了。
+
 ## 能证到什么程度
 
 `examples/comm_add.fml` 是**加法交换律**的完整证明，从四条公理出发：
@@ -117,12 +135,9 @@ add_succ_right      add(u, succ(w)) = succ(add(u, w)) （对 w 归纳 + 内层�
 add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对 y 归纳）
 ```
 
-同一套思路有两个版本，可以对照着读：
+证法是一条线：先对 `y` 归纳证 `add(y,zero) = y`，再对 `w` 归纳证 `add(u,succ(w)) = succ(add(u,w))`，最后对 `x` 归纳得交换律。
 
-| 文件 | 步骤 | 风格 |
-|---|---|---|
-| [`examples/comm_add.fml`](examples/comm_add.fml) | 88 | 每步一行、含义清晰，适合读思路 |
-| [`examples/comm_add_compact.fml`](examples/comm_add_compact.fml) | 50 | 能嵌套的全嵌套，不给中间结果起名字 |
+正文逐步注释在 [`examples/comm_add.fml`](examples/comm_add.fml)（88 步）。
 
 另外 [`examples/add_cancel.fml`](examples/add_cancel.fml) 证了**加法消去律**
 `add(x, y) = add(x, z) -> y = z`：多一条公理 `succ_injective`（`succ` 不撞车），
@@ -137,7 +152,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 | 等式重写 | `rw[eq, 步骤]`、`rw[eq, 步骤][2, 4]` | 默认替换全部出现，可指定第几个 |
 | 等式对调 / 反射 | `sym[eq]`、`refl[项]` | 不用前提 |
 | 合取 | `left[..]`、`right[..]`、`and[.., ..]` | 拆分与合并 |
-| 或 | `or[h1, h2]` | 两个里至少一个为真 ⇒ `h1 \| h2` |
+| 或引入 | `or[h1, h2]` | 两个都是名字；至少一个确实为真 ⇒ `h1 \| h2`（顺序按参数） |
 | 或消去 | `c: C cases[h] { left: l { …; qed x; }; right: r { …; qed y; }; };` | 两支各假设一边、各自 `qed` 到 `C` ⇒ `C` |
 | 变量改名 | `rename[命题, x, y]` | 任意一层的绑定变量都能改，主动避开变量捕获 |
 | 蕴含引入 | `assume A { … };` → `块.步骤` | 整块等于 `A -> 步骤` |
@@ -151,15 +166,21 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 错误一律带位置和「期望 / 实际」，方便直接定位：
 
 ```
-第 19 行第 5 列: [doc_section2.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
+第 19 行第 5 列: [demo.fml] rw 的第一个参数最外层必须是等式，实际是 belong(succ(zero), Nat)
 
-第 17 行第 5 列: [doc_section2.fml] 前提对不上：需要 belong(zero, Nat)，给的是 succ(zero) = one
+第 17 行第 5 列: [demo.fml] 前提对不上：需要 belong(zero, Nat)，给的是 succ(zero) = one
 
-第 20 行第 5 列: [doc_section2.fml] qed 对不上目标：
+第 20 行第 5 列: [demo.fml] qed 对不上目标：
   目标   belong(one, Nat)
   实际   belong(succ(zero), Nat)
 
 第 9 行第 5 列: [capture.fml] 变量捕获：代入项里的 y 会被 any y 捕获；请先用 rename 把名字错开
+
+第 8 行第 28 列: [or_demo.fml] cases 的 left 分支和声明的目标对不上：
+  目标     R
+  这一支   P | Q
+
+第 7 行第 5 列: [or_demo.fml] cases 的 left 分支没有 qed 收尾，没法说明这一支证到了 R
 ```
 
 ## 已知限制
@@ -167,6 +188,8 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 诚实列一下，全部对应 `FML_GRAMMAR.md` 第 7 节：
 
 - **只有构造性片段**：`|` 只有引入（`or[h1, h2]`）与消去（`cases`）；矛盾消去、否定规则还没实现
+- **`|` 没有交换律**：`or[h1, h2]` 得的就是 `h1 | h2`，而 `qed` 逐字比对，所以 `P | Q` 和 `Q | P` 不算同一条
+- **`or` 的另一边也得写成名字**：想得 `A | B`，就得有一个装着 `B` 的名字（`prop hB B;` 声明即可，不用是公理）
 - **`ind` 只认 `Nat`**：归纳固定用 `belong` / `zero` / `succ` / `Nat` 这套名字，扩到别的类型要先加结构声明
 - **没有自动化**：没有等式传递动作、没有 `simp`，`rw` 要人算「第几个出现」，所以证明偏长
 - **实例化只在连续的 `any` 链里找**：量词藏在 `->` 后面时，要先 `apply` 剥一层再实例化
@@ -178,14 +201,12 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
 CHANGELOG.md                # 更新记录（检查器版本 0.1.0）
-tests.py                    # 64 条自测，含各种应当报错的用例
+tests.py                    # 40 条自测，按功能分组，含各种应当报错的用例
 examples/
-  doc_section2.fml          # 文档 §2 的小例子
-  doc_section6.fml          # 文档 §6 的归纳例子
-  comm_add.fml              # 加法交换律（可读版）
-  comm_add_compact.fml      # 加法交换律（压缩版）
-  add_cancel.fml            # 加法消去律
-  or_demo.fml               # 或的引入（or）与消去（cases）
+  doc_section6.fml           # 文档 §6 的归纳例子
+  comm_add.fml               # 加法交换律
+  add_cancel.fml             # 加法消去律
+  or_demo.fml                # 或的引入（or）与消去（cases）
 ```
 
 `checker.py` 内部：
@@ -203,10 +224,14 @@ examples/
 
 ```console
 $ python tests.py
-通过 64 / 64
+通过 40 / 40
 ```
 
-64 条用例覆盖：文档里的两个完整例子、嵌套动作、多层实例化、`rw` 下标、`assume` 点号、归纳、或引入与消去、`qed` 的各种不匹配，以及未声明名字 / 元数不对 / 变量捕获 / 前提对不上等错误路径。
+40 条用例按功能分成 11 组，每条只验证一件独立的事：示例文件整体回归；声明与名字；
+量词实例化（含两种变量捕获）；`apply`；`rw` / `sym` / `refl`；合取；`assume` 与 `h.a`；
+`rename`；`ind` / 目标带 `any` / `qed`；或的引入 `or`；或的消去 `cases`。
+为了确认不是「凑数」，往 `checker.py` 里逐个注入过 13 种缺陷（判据恒通过、分支不比对目标、
+分支共用作用域、捕获不报错、`qed` 不比对、关键字失效…），每一种都至少让一条用例变红。
 
 ## 版本
 

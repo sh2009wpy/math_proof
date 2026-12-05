@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 #: 检查器自身的版本（语义化版本号，见 CHANGELOG.md）
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 #: 实现的 FML 语言规范版本（见 FML_GRAMMAR.md）
 __language_version__ = "1.0"

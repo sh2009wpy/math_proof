@@ -1,0 +1,45 @@
+// 「或」的两个用法：引入 or[h1, h2]、消去 cases[h]。
+// 剧情：手里有「甲或乙」；甲能推丙、乙也能推丙；所以丙成立。
+
+pred P: 0;                   // 甲
+pred Q: 0;                   // 乙
+pred R: 0;                   // 丙
+pred S: 0;                   // 丁
+
+prop hP P;                   // 声明着、不当公理：只用来给「或」凑另一边
+prop hS S;                   // 同上
+prop hPQ P | Q;              // 前提：甲或乙
+prop hPR P -> R;             // 前提：甲能推丙
+prop hQR Q -> R;             // 前提：乙能推丙
+
+axiom: hS, hPQ, hPR, hQR;
+
+// ---------- 例 1：只用「引入」 ----------
+// 丁是真的，所以「丁或甲」成立。or 两个参数都写名字，有一个为真就够。
+prop g1 S | P;
+
+proof g1 {
+    c: or[hS, hP];           // 左边 hS 为真 ⇒ 得 S | P（顺序跟参数一致）
+    qed c;
+};
+
+// ---------- 例 2：先「消去」再「引入」 ----------
+// 分情况证「丙」：目标写在步骤名后面（c: R cases[...]）；
+// 左支假设甲、右支假设乙，各自用 qed 交代「这一支证到了丙」。
+// 两支都对上，整块就得到丙；再把它放进「丙或丁」，就是目标。
+prop g2 R | S;
+
+proof g2 {
+    c: R cases[hPQ] {
+        left: p_is_true {
+            r1: apply[hPR, p_is_true];     // 假设甲，得丙
+            qed r1;
+        };
+        right: q_is_true {
+            r2: apply[hQR, q_is_true];     // 假设乙，得丙
+            qed r2;
+        };
+    };
+    d: or[c, hS];            // c 就是丙，把它放在「或」的左边
+    qed d;
+};

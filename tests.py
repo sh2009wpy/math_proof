@@ -33,6 +33,7 @@ CASES = [
     ("加法交换律（三层归纳 + 两条引理）", None, True, ""),
     ("加法交换律（压缩版，全靠嵌套）", None, True, ""),
     ("加法消去律（∀ 前置 + succ 单射）", None, True, ""),
+    ("或的引入与消去（or_demo）", None, True, ""),
 
     # ---------------- 正例 ----------------
     case("嵌套动作 apply[apply[...], ...]", NAT + """
@@ -453,6 +454,311 @@ func zero: 0;
 pred P: 0;
 prop c Q;
 """, False, "未声明的谓词"),
+
+    # ---------------- 或的引入 `or` ----------------
+    case("or：左边是公理，得 h1 | h2", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g P | Q;
+proof g {
+    c: or[h1, h2];
+    qed c;
+};
+""", True),
+
+    case("or：右边是公理，同样能过", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h2;
+prop g P | Q;
+proof g {
+    c: or[h1, h2];
+    qed c;
+};
+""", True),
+
+    case("or：参数是证明里证出的步骤也算真", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g P | Q;
+proof g {
+    a: h1;
+    c: or[a, h2];
+    qed c;
+};
+""", True),
+
+    case("or 不带步骤名也能写（只做行尾检查）", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g P | Q;
+proof g {
+    c: or[h1, h2];
+    d: or[h2, h1];
+    qed c;
+};
+""", True),
+
+    case("or 结果的左右顺序按参数，不自动交换", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g Q | P;
+proof g {
+    c: or[h1, h2];
+    qed c;
+};
+""", False, "qed 对不上目标"),
+
+    case("报错：or 两个参数都不是真命题", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+prop g P | Q;
+proof g {
+    c: or[h1, h2];
+    qed c;
+};
+""", False, "都还没有被证成真"),
+
+    case("报错：or 少写一个参数", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g P | Q;
+proof g {
+    c: or[h1];
+    qed c;
+};
+""", False, "or 需要两个参数"),
+
+    case("报错：or 的参数要名字，不能直接写公式", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+prop h2 Q;
+axiom: h1;
+prop g P | Q;
+proof g {
+    c: or[h1, P | Q];
+    qed c;
+};
+""", False, "必须是名字"),
+
+    case("报错：or 指向没声明的名字", """
+pred P: 0;
+pred Q: 0;
+prop h1 P;
+axiom: h1;
+prop g P | Q;
+proof g {
+    c: or[h1, h9];
+    qed c;
+};
+""", False, "未声明"),
+    # ---------------- 或的消去 `cases` ----------------
+    case("cases：目标写在前面，两支各自 qed", """
+pred P: 0;
+pred Q: 0;
+pred R: 0;
+prop hPQ P | Q;
+prop hPR P -> R;
+prop hQR Q -> R;
+axiom: hPQ, hPR, hQR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp {
+            a: apply[hPR, lp];
+            qed a;
+        };
+        right: rq {
+            b: apply[hQR, rq];
+            qed b;
+        };
+    };
+    qed c;
+};
+""", True),
+
+    case("cases：嵌套 cases（内层各支也各自 qed）", """
+pred P: 0; pred Q: 0; pred R: 0; pred S: 0; pred T: 0;
+prop h1 P | Q;
+prop h2 R | S;
+prop hT T;
+axiom: h1, h2, hT;
+prop g T;
+proof g {
+    c: T cases[h1] {
+        left: lp {
+            m: T cases[h2] {
+                left: lr { x: hT; qed x; };
+                right: rs { y: hT; qed y; };
+            };
+            qed m;
+        };
+        right: rq {
+            z: hT;
+            qed z;
+        };
+    };
+    qed c;
+};
+""", True),
+
+    case("cases：放进 assume 里、用点号取出", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hPR P -> R;
+prop hQR Q -> R;
+axiom: hPQ, hPR, hQR;
+prop g R -> R;
+proof g {
+    z: assume R {
+        c: R cases[hPQ] {
+            left: lp { a: apply[hPR, lp]; qed a; };
+            right: rq { b: apply[hQR, rq]; qed b; };
+        };
+    };
+    qed z.c;
+};
+""", True),
+
+    case("报错：cases 前面没写目标", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: cases[hPQ] {
+        left: lp { a: hR; qed a; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "要写清要证明什么"),
+
+    case("报错：分支和声明的目标对不上", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hPQ; qed a; };
+        right: rq { b: hPQ; qed b; };
+    };
+    qed c;
+};
+""", False, "left 分支和声明的目标对不上"),
+
+    case("报错：分支没有 qed 收尾", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hR; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "没有 qed 收尾"),
+
+    case("报错：同一分支里两个 qed", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hR; qed a; qed a; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "出现了两个 qed"),
+
+    case("报错：cases 的参数不是「或」", """
+pred P: 0; pred R: 0;
+prop h P;
+prop hR R;
+axiom: h, hR;
+prop g R;
+proof g {
+    c: R cases[h] {
+        left: lp { a: hR; qed a; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "最外层必须是「或」"),
+
+    case("报错：分支之间的名字互相看不见", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hR; qed a; };
+        right: rq { b: apply[a, hR]; qed b; };
+    };
+    qed c;
+};
+""", False, "未声明的命题或步骤 a"),
+
+    case("报错：cases 分支顺序必须是 left 再 right", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        right: lp { a: hR; qed a; };
+        left: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "必须按顺序写 left"),
+
+    case("报错：分支的 qed 指向不存在的名字", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hPQ, hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hR; qed zz; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "未声明"),
 ]
 
 
@@ -485,7 +791,8 @@ def main():
                                ("§6", "doc_section6.fml"),
                                ("压缩", "comm_add_compact.fml"),
                                ("消去律", "add_cancel.fml"),
-                               ("交换律", "comm_add.fml")):
+                               ("交换律", "comm_add.fml"),
+                               ("or_demo", "or_demo.fml")):
                 if tag in name:
                     break
             path = os.path.join(HERE, "examples", fname)

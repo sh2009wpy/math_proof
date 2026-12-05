@@ -375,9 +375,15 @@ class ArgTerm:
 
 
 @dataclass
+class ArgFormula:
+    """参数是一条直接写出的公式（给 or 的目标用）。"""
+    formula: object
+
+
+@dataclass
 class Action:
     kind: str                       # ref / apply / rw / sym / refl / left / right
-                                    # and / rename / assume / ind / qed
+                                    # and / or / rename / assume / ind / qed
     ref: Optional[str] = None
     insts: list = field(default_factory=list)
     args: list = field(default_factory=list)
@@ -385,6 +391,10 @@ class Action:
     hyp: object = None
     body: Optional[list] = None
     var: Optional[str] = None
+    #: cases 用：[(label, 假设名, 分支步骤)]，顺序固定为 左(A) / 右(B)
+    branches: Optional[list] = None
+    #: cases 要证的目标（写在步骤名后面：`c: R cases[h] { … };`）
+    goal: object = None
 
 
 @dataclass
@@ -399,8 +409,39 @@ class Step:
 # 语法分析
 # ============================================================
 
-KEYWORD_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right", "and"}
-ALL_ACTIONS = KEYWORD_ACTIONS | {"assume", "ind", "qed"}
+KEYWORD_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right",
+                   "and", "or"}
+#: 带 `{ ... }` 分支体的动作（分情况讨论）。
+BRANCH_ACTIONS = {"cases"}
+ALL_ACTIONS = KEYWORD_ACTIONS | BRANCH_ACTIONS | {"assume", "ind", "qed"}
+
+#: 出现在动作参数位置时，说明这是一条内联公式而不是名字或项。
+#: 「或」的另一边是随便哪个公式，写不出名字来，只能直接把它写进参数。
+FORMULA_KEYWORDS = {"any", "true", "false"}
+
+#: 只用「名字 + [ ... ]」的简写动作。其余动作（or、assume、ind…）关键字后面
+#: 直接跟参数字面量或 `{`，不靠 [` 和名字区分。
+BRACKET_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right", "and"}
+
+
+def is_keyword_action(t, next_tok):
+    """这个 token 是不是「用关键字写的动作」。用在动作位置（步骤开头）。
+
+    必须独立成词：`or[h1, h2];` 的动作关键字 or 后面跟的是 `[`；
+    而 `or(x) = y` 这种把 or 当函数名的写法，后面跟的就不是 `[`。
+    """
+    if t.kind != "id":
+        return False
+    if t.value in BRACKET_ACTIONS:
+        return next_tok.kind == "punc" and next_tok.value == "["
+    if t.value in ("or", "assume", "ind", "cases"):
+        return next_tok.kind == "punc" and next_tok.value in ("[", "{")
+    return False
+
+
+
+#: 参数位置里能接在名字后面的二元运算符。名字后面跟这些，说明那是内联公式。
+BINARY_OPERATORS = {"&", "|", "->", "="}
 
 
 class Parser:
@@ -508,11 +549,37 @@ class Parser:
             self.expect(";")
             return Step(None, Action("qed", ref=ref), t.line, t.col)
 
+        # `or[h1, h2];`：没有步骤名的动作。关键字必须独立成词（见 is_keyword_action），
+        # 否则 `or(x) = y` 这种用同名函数写的步骤会被误认成动作。
+        if is_keyword_action(t, self.peek(1)) and not self.at(":", 1):
+            act = self.parse_action()
+            self.expect(";")
+            return Step(None, act, t.line, t.col)
+
         name_tok = self.expect_id()
         self.expect(":")
-        act = self.parse_action()
+        # `c: 目标公式 cases[h] { … };`：分情况讨论要先说明证的是什么。
+        goal, act = self.parse_cases_with_goal()
+        if act is None:
+            act = self.parse_action()
         self.expect(";")
         return Step(name_tok.value, act, name_tok.line, name_tok.col)
+
+    def parse_cases_with_goal(self):
+        """试读「目标公式 + cases」。不是这种写法就退回原位置，返回 (None, None)。"""
+        start = self.i
+        try:
+            formula = self.parse_formula()
+        except FmlError:
+            self.i = start
+            return None, None
+        t = self.peek()
+        if t.kind == "id" and t.value == "cases" and self.at("[", 1):
+            act = self.parse_action()
+            act.goal = formula
+            return formula, act
+        self.i = start
+        return None, None
 
     def parse_action(self):
         t = self.peek()
@@ -537,6 +604,29 @@ class Parser:
             body = self.parse_steps()
             self.expect("}")
             return Action("ind", var=var, body=body)
+
+        if kw in BRANCH_ACTIONS:
+            self.advance()
+            self.expect("[")
+            ref = self.parse_dotted()
+            self.expect("]")
+            self.expect("{")
+            branches = []
+            for label in ("left", "right"):
+                label_tok = self.expect_id()
+                if label_tok.value != label:
+                    raise FmlError(
+                        "cases 的分支必须按顺序写 left: 和 right:，这里期望 %s，实际是 %s"
+                        % (label, label_tok.value), label_tok.line, label_tok.col)
+                self.expect(":")
+                name_tok = self.expect_id()
+                self.expect("{")
+                steps = self.parse_steps()
+                self.expect("}")
+                self.expect(";")
+                branches.append((label, name_tok.value, steps))
+            self.expect("}")
+            return Action("cases", ref=ref, branches=branches)
 
         if kw == "qed":
             self.advance()
@@ -583,21 +673,51 @@ class Parser:
         t = self.peek()
         if t.kind == "id" and t.value in ALL_ACTIONS and self.at("[", 1):
             return self.parse_action()
-        if t.kind != "id":
-            raise FmlError("期望名字或动作，实际是 %r" % (t.value,), t.line, t.col)
-        name = self.parse_dotted()
-        if self.at("("):
-            args = self.parse_term_args()
-            return ArgTerm(Term(name, tuple(args)))
-        insts = []
-        while self.at("[") and self.peek(1).kind != "num":
+        if t.kind == "id" and t.value in FORMULA_KEYWORDS:
+            return ArgFormula(self.parse_formula())
+        if t.kind == "id":
+            # 先按名字读：后面可能是项参数、实例化后缀，也可能是一条内联公式。
+            name = self.parse_dotted()
+            if self.at("("):
+                args = self.parse_term_args()
+                if self.at_operator():
+                    # belong(zero, Nat) | even(zero)：读成了项，其实是公式
+                    return ArgFormula(self.parse_formula_from(name, args))
+                return ArgTerm(Term(name, tuple(args)))
+            insts = []
+            while self.at("[") and self.peek(1).kind != "num":
+                self.advance()
+                v = self.expect_id().value
+                self.expect(":")
+                term = self.parse_term()
+                self.expect("]")
+                insts.append((v, term))
+            if not insts and self.at_operator():
+                # belong(zero, Nat) | even(zero) / any 之类：内联公式
+                return ArgFormula(self.parse_formula_from(name, ()))
+            return ArgName(name, insts)
+        if self.at("(") or self.at("~"):
+            return ArgFormula(self.parse_formula())
+        raise FmlError("期望名字或动作，实际是 %r" % (t.value,), t.line, t.col)
+
+    def at_operator(self):
+        """当前位置是不是公式里的二元运算符（用于认出内联公式）。"""
+        t = self.peek()
+        return t.kind == "punc" and t.value in BINARY_OPERATORS
+
+    def parse_formula_from(self, name, args=()):
+        """已经读掉名字（和它的项参数），把它当公式原子，接着解析「或」及更低优先级。
+
+        只在参数位置用：那里第一个名字已经被当名字读掉了，不能再退回 parse_atom。
+        """
+        left = FAtom(name, tuple(args))
+        while self.at("|"):
             self.advance()
-            v = self.expect_id().value
-            self.expect(":")
-            term = self.parse_term()
-            self.expect("]")
-            insts.append((v, term))
-        return ArgName(name, insts)
+            left = FOr(left, self.parse_and())
+        if self.at("->"):
+            self.advance()
+            return FImp(left, self.parse_imp())
+        return left
 
     def parse_indices(self):
         self.expect("[")
@@ -874,6 +994,27 @@ class Checker:
         self.goal_vars = set()       # 目标里被 any 绑住的变量名
         self.qed_seen = False
         self.proven = set()          # 已经证完的 prop，可以当前提用
+        self.true_props = set()      # 当前证明里真正「握在手里」的命题名
+        self.branch_stack = []      # cases 分支的 qed 记账（可嵌套）
+        self.current_branch = None  # 当前在哪个分支里
+
+    def flat_true_props(self):
+        """当前能直接当「真」用的名字：已知公理 + 本证明里证出来的。
+
+        只认**平铺**的名字——藏在 assume 块 / ind 块里的步骤带前提，
+        或者说跟当前作用域绑定，不能算无条件成立。
+        """
+        return (set(self.prog.axioms) | self.proven) | self.true_props
+
+    def is_established(self, name, scope):
+        """这个名字是不是「实实在在握在手里」的命题。
+
+        平铺的步骤 / 公理 / 已证 prop 算；带点号的（藏在 assume、ind 里）不算，
+        因为它身上包着前提，不能当无条件事实用。
+        """
+        if name in self.flat_true_props():
+            return True
+        return "." not in name and name in scope.steps
 
     # ---------- 声明 ----------
 
@@ -924,6 +1065,7 @@ class Checker:
         self.goal_inner = inner
         self.goal_vars = scope.var_names()
         self.qed_seen = False
+        self.true_props = set()
         self.run_steps(d.steps, scope, allow_qed=True)
         if not self.qed_seen:
             raise FmlError("证明 %s 里没有 qed，没法收尾" % d.name, d.line, d.col)
@@ -931,7 +1073,12 @@ class Checker:
 
     # ---------- 步骤 ----------
 
-    def run_steps(self, steps, scope, allow_qed=False):
+    def run_steps(self, steps, scope, allow_qed=False, branch_goal=None):
+        """逐条执行步骤。
+
+        `branch_goal` 非空时表示正处在 cases 的某个分支里：这时 `qed 名字;`
+        不是给整条 proof 收尾，而是**对着 cases 目标**交代「这一支证到了」。
+        """
         for st in steps:
             act = st.action
             if act.kind == "assume":
@@ -939,10 +1086,22 @@ class Checker:
             elif act.kind == "ind":
                 self._fresh_step_name(st, scope)
                 scope.steps[st.name] = self.eval_ind(st, scope)
+            elif act.kind == "cases":
+                self._fresh_step_name(st, scope)
+                scope.steps[st.name] = self.eval_cases(st, scope)
             elif act.kind == "qed":
-                if not allow_qed:
-                    raise FmlError("qed 只能出现在 proof 的最外层", st.line, st.col)
-                self.do_qed(st, scope)
+                if branch_goal is not None:
+                    self.do_branch_qed(st, scope, branch_goal)
+                elif not allow_qed:
+                    raise FmlError(
+                        "qed 只能出现在 proof 的最外层或 cases 的分支里",
+                        st.line, st.col)
+                else:
+                    self.do_qed(st, scope)
+            elif act.kind == "or" and st.name is None:
+                # `or[h1, h2];` 像 qed 一样不占步骤名：这行只确认「有一个为真」。
+                # 想拿结果当公式用，得写成 `c: or[h1, h2];`。
+                self.eval_action(act, scope, st.line, st.col)
             else:
                 self._fresh_step_name(st, scope)
                 f = self.eval_action(act, scope, st.line, st.col)
@@ -951,6 +1110,10 @@ class Checker:
     def _fresh_step_name(self, st, scope):
         if st.name is None:
             raise FmlError("这一步没有名字", st.line, st.col)
+        if st.name in KEYWORD_ACTIONS:
+            raise FmlError(
+                "步骤名 %s 和动作关键字重名，换一个（否则会分不清这是名字还是动作）"
+                % st.name, st.line, st.col)
         if st.name in scope.steps or st.name in scope.blocks:
             raise FmlError("名字 %s 在本作用域里已经用了" % st.name,
                            st.line, st.col)
@@ -1008,6 +1171,10 @@ class Checker:
     def eval_arg(self, arg, scope, line, col):
         if isinstance(arg, Action):
             return self.eval_action(arg, scope, line, col)
+        if isinstance(arg, ArgFormula):
+            f = arg.formula
+            check_formula(f, scope.var_names(), self.prog, line, col)
+            return f
         if isinstance(arg, ArgTerm):
             raise FmlError("这里要的是名字，不是项 %s" % render_term(arg.term),
                            line, col)
@@ -1044,6 +1211,13 @@ class Checker:
             raise FmlError("这里要的是一个项（不能是动作）", line, col)
         check_term(t, scope.var_names(), self.prog, line, col)
         return t
+
+    def arg_formula(self, arg, scope, line, col):
+        """取一个直接写出的公式参数（or 的目标）；写成名字就提示用名字写法。"""
+        if isinstance(arg, ArgFormula):
+            check_formula(arg.formula, scope.var_names(), self.prog, line, col)
+            return arg.formula
+        raise FmlError("这里要的是一条公式，比如 A | B", line, col)
 
     def arg_name(self, arg, line, col, what="名字"):
         if isinstance(arg, ArgName) and not arg.insts:
@@ -1123,6 +1297,29 @@ class Checker:
             b = self.eval_arg(act.args[1], scope, line, col)
             return FAnd(a, b)
 
+        if k == "or":
+            # or[h1, h2]：两个参数都是名字；只要有一个是真命题，就得 h1 | h2。
+            # 返回的公式左右顺序与参数一致，不因「哪个为真」而交换。
+            if len(act.args) != 2:
+                raise FmlError(
+                    "or 需要两个参数：or[h1, h2]，例如 or[h1, h2]", line, col)
+            # 判断「真」只认名字：公理、已证 prop、或本证明里带名字的步骤。
+            # 公式本身相等不够——`prop h2 Q;` 没进 axiom 就不是前提。
+            named = [self.arg_name(a, line, col, "or 的参数") for a in act.args]
+            established = []
+            for name in named:
+                # 先确认名字确实可解析（未声明 / 前向引用照样报错）
+                self.resolve_formula(name, scope, line, col)
+                established.append(self.is_established(name, scope))
+            if not any(established):
+                raise FmlError(
+                    "or 的两个参数都还没有被证成真，不能用：\n"
+                    "  左边   %s\n  右边   %s\n"
+                    "需要至少一个公理、已证的 prop，或本证明里已证出的步骤"
+                    % (named[0], named[1]), line, col)
+            return FOr(self.resolve_formula(named[0], scope, line, col),
+                       self.resolve_formula(named[1], scope, line, col))
+
         if k == "rename":
             if len(act.args) != 3:
                 raise FmlError("rename 需要三个参数：rename[命题, x, y]", line, col)
@@ -1183,6 +1380,71 @@ class Checker:
         blk.blocks = body.blocks
         scope.blocks[st.name] = blk
 
+    def eval_cases(self, st, scope):
+        """`c: C cases[h] { left: l { …; qed 名字; }; right: r { …; qed 名字; }; };`
+
+        「或」的消去（分情况讨论）。h 的最外层必须是 `A | B`：
+        左支假设 A（名字 l）、右支假设 B（名字 r），**每一支各自用 qed 交代证到了 C**，
+        两支都对上，整块就得到 C。
+
+        分支各用独立作用域：看得见外层名字，但互相看不见，分支里证出的东西也不外传
+        ——这正是它和 assume（结果是 `A -> a`）的区别。
+        """
+        line, col = st.line, st.col
+        act = st.action
+        goal = act.goal
+        if goal is None:
+            raise FmlError(
+                "cases 前面要写清要证明什么，例如 `c: R cases[h] { … };`", line, col)
+        check_formula(goal, scope.var_names(), self.prog, line, col)
+
+        disjunction = self.resolve_formula(act.ref, scope, line, col)
+        if not isinstance(disjunction, FOr):
+            raise FmlError(
+                "cases 的参数最外层必须是「或」，实际是 %s" % render(disjunction),
+                line, col)
+
+        self.branch_stack.append({"left": False, "right": False})
+        outer_branch = self.current_branch    # 嵌套时退出后要还原，别把外层弄丢
+        try:
+            for (label, name, steps), assumption in zip(
+                    act.branches, (disjunction.a, disjunction.b)):
+                if name in ALL_ACTIONS:
+                    raise FmlError(
+                        "cases 分支的假设名 %s 和动作关键字重名，换一个" % name,
+                        line, col)
+                if name in scope.local_names():
+                    raise FmlError(
+                        "cases 分支的假设名 %s 和外层已有的名字重了，换一个" % name,
+                        line, col)
+                self.current_branch = label
+                branch_scope = Scope(parent=scope)
+                branch_scope.steps[name] = assumption    # 分支里 l : A
+                self.run_steps(steps, branch_scope,
+                               allow_qed=False, branch_goal=goal)
+                if not self.branch_stack[-1][label]:
+                    raise FmlError(
+                        "cases 的 %s 分支没有 qed 收尾，没法说明这一支证到了 %s"
+                        % (label, render(goal)), line, col)
+        finally:
+            self.branch_stack.pop()
+            self.current_branch = outer_branch
+
+        return goal
+
+    def do_branch_qed(self, st, scope, goal):
+        """分支里的 `qed 名字;`：和 cases 声明的目标逐字比对。"""
+        line, col = st.line, st.col
+        label = self.current_branch
+        if self.branch_stack[-1][label]:
+            raise FmlError(
+                "cases 的 %s 分支里出现了两个 qed" % label, line, col)
+        _, f = self.resolve(st.action.ref, scope, line, col)
+        if f != goal:
+            raise FmlError(
+                "cases 的 %s 分支和声明的目标对不上：\n  目标     %s\n  这一支   %s"
+                % (label, render(goal), render(f)), line, col)
+        self.branch_stack[-1][label] = True
     def eval_ind(self, st, scope):
         prog = self.prog
         var = st.action.var
@@ -1285,7 +1547,25 @@ def check_source(src, filename="<字符串>"):
         raise FmlError("[%s] %s" % (filename, e.msg), e.line, e.col)
 
 
+def use_utf8_console_streams(streams=(sys.stdout, sys.stderr)):
+    """把控制台输出改成 UTF-8，避免 GBK 终端编不出「✓」这类字符而崩溃。
+
+    Windows 默认控制台编码是 GBK（cp936），打印中文提示里的 ✓ 会抛
+    UnicodeEncodeError——偏偏这行只在「全部通过」时才执行。这里只动编码，
+    不换流对象；不支持 reconfigure 的老解释器/被重定向的流就原样跳过。
+    """
+    for stream in streams:
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (ValueError, OSError):
+            pass
+
+
 def main(argv):
+    use_utf8_console_streams()
     if len(argv) == 2 and argv[1] in ("--version", "-V"):
         print("fml-checker %s（FML 语言规范 v%s）"
               % (__version__, __language_version__))

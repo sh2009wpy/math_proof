@@ -1,13 +1,13 @@
 # FML 证明检查器
 
-![Version](https://img.shields.io/badge/version-0.2.0-blue)
+![Version](https://img.shields.io/badge/version-0.2.1-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
 ![Tests](https://img.shields.io/badge/tests-48%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
-> 检查器 **v0.2.0** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
+> 检查器 **v0.2.1** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
 - 单文件 `checker.py`，1500 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
@@ -46,7 +46,7 @@ python checker.py examples/doc_section6.fml      # 带归纳的完整例子
 python checker.py examples/comm_add.fml          # 加法交换律（88 步，逐步骤注释）
 python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ 单射公理）
 python checker.py examples/or_demo.fml           # 或的引入与消去（两个小例子）
-python checker.py --version                      # fml-checker 0.2.0（FML 语言规范 v1.0）
+python checker.py --version                      # fml-checker 0.2.1（FML 语言规范 v1.0）
 python tests.py                                  # 全部自测（48 条）
 ```
 
@@ -200,7 +200,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 ```
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
-CHANGELOG.md                # 更新记录（检查器版本 0.2.0）
+CHANGELOG.md                # 更新记录（检查器版本 0.2.1）
 tests.py                    # 48 条自测，按功能分组，含各种应当报错的用例
 examples/
   doc_section6.fml           # 文档 §6 的归纳例子
@@ -239,11 +239,12 @@ $ python tests.py
 
 | | 版本 | 说明 |
 |---|---|---|
-| 检查器 | **v0.2.0** | 新增「或」的引入与消去；修掉关键字遮蔽与 GBK 崩溃；自测 40 条按功能分组 |
+| 检查器 | **v0.2.1** | 修健全性漏洞：未证的 prop 不能当已证事实、禁止量词遮蔽外层变量、`rw` 补捕获检查；自测 48 条 |
+| 检查器（旧） | v0.2.0 | 新增「或」的引入与消去；修掉关键字遮蔽与 GBK 崩溃；自测 40 条按功能分组 |
 | 检查器（旧） | v0.1.0 | 首个可用版本：等式与归纳都能查 |
 | FML 语言规范 | **v1.0** | 见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)，与检查器版本独立演进 |
 
-两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0`、`v0.2.0` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。
+两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0`、`v0.2.1` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。
 
 ## 许可
 

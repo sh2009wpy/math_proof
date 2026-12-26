@@ -82,6 +82,84 @@ proof g {
 };
 """, False, "变量捕获"),
 
+    # ---------------- 未证的 prop 不能当已证事实 ----------------
+    case("报错：未证的 prop 不能直接当步骤引用", """
+pred P: 0;
+prop p P;
+prop g P;
+proof g {
+    a: p;
+    qed a;
+};
+""", False, "只是 prop 声明"),
+    case("报错：未证的 prop 不能用于 and", """
+pred P: 0;
+prop p P;
+prop g P;
+proof g {
+    a: and[p, p];
+    b: left[a];
+    qed b;
+};
+""", False, "只是 prop 声明"),
+    case("报错：qed 不能指向未证的 prop", """
+pred P: 0;
+prop g P;
+proof g {
+    qed g;
+};
+""", False, "只是 prop 声明"),
+    case("报错：cases 的前提不能是未证的 prop", """
+pred P: 0; pred Q: 0; pred R: 0;
+prop hPQ P | Q;
+prop hR R;
+axiom: hR;
+prop g R;
+proof g {
+    c: R cases[hPQ] {
+        left: lp { a: hR; qed a; };
+        right: rq { b: hR; qed b; };
+    };
+    qed c;
+};
+""", False, "只是 prop 声明"),
+
+    # ---------------- 量词不得遮蔽外层变量 ----------------
+    case("报错：内层 any 不能和外层 any 重名", """
+pred P: 1;
+prop h any x { any x { P(x) } };
+""", False, "不允许遮蔽外层变量"),
+    case("报错：assume 里的 any 不能和目标拆出的变量重名", """
+pred Q: 2;
+prop g any y { any x { x = y -> any y { Q(x, y) } -> any y { Q(y, y) } } };
+proof g {
+    h1: assume x = y {
+        h2: assume any y { Q(x, y) } {
+            t: rw[h1, h2];
+        };
+    };
+    qed h1.h2.t;
+};
+""", False, "不允许遮蔽外层变量"),
+    case("报错：量词变量不能和已声明的名字重名", NAT + """
+prop h any zero { belong(zero, Nat) };
+""", False, "和已声明的名字重名"),
+    case("报错：rw 不捕获量词变量（rename 出的同名绑定）", """
+pred P: 2;
+func a: 0;
+prop h any z { any q { P(z, q) } };
+axiom: h;
+prop g any y { a = y -> P(y, y) };
+proof g {
+    h1: assume a = y {
+        r: rename[h, q, y];
+        s: r[z: a];
+        t: rw[h1, s];
+    };
+    qed h1.t;
+};
+""", False, "变量捕获"),
+
     # ---------------- 蕴含消去 apply ----------------
     case("嵌套动作 apply[apply[...], ...]", NAT + """
 prop h1 belong(zero, Nat);

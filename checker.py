@@ -866,6 +866,13 @@ def check_formula(f, bound, prog, line, col):
         check_formula(f.a, bound, prog, line, col)
         check_formula(f.b, bound, prog, line, col)
     elif isinstance(f, FAny):
+        if f.var in bound:
+            raise FmlError(
+                "量词变量 %s 和外层已有的变量重名：不允许遮蔽外层变量，请换一个名字"
+                % f.var, line, col)
+        if f.var in prog.funcs or f.var in prog.preds or f.var in prog.props:
+            raise FmlError(
+                "量词变量 %s 和已声明的名字重名，请换一个" % f.var, line, col)
         check_formula(f.body, bound | {f.var}, prog, line, col)
     else:
         raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
@@ -965,6 +972,10 @@ def rewrite(formula, lhs, rhs, indices, line, col):
         if isinstance(f, FImp):
             return FImp(do(f.a), do(f.b))
         if isinstance(f, FAny):
+            if f.var in free_vars_term(rhs):
+                raise FmlError(
+                    "变量捕获：等式右边的 %s 会被 any %s 捕获；"
+                    "请先用 rename 把名字错开" % (f.var, f.var), line, col)
             return FAny(f.var, do(f.body))
         raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
 
@@ -1161,12 +1172,21 @@ class Checker:
             f = FImp(b.hyp, f)
         return ("step", f)
 
-    def resolve_formula(self, dotted, scope, line, col):
-        return self.resolve(dotted, scope, line, col)[1]
+    def resolve_formula(self, dotted, scope, line, col, allow_unproven=False):
+        """取一条「手里确实有」的公式：未证的 prop 声明不算。
+
+        唯一例外是 `rename`：它只做绑定变量改名，等价变换不要求原命题已证。
+        """
+        kind, f = self.resolve(dotted, scope, line, col)
+        if kind == "prop" and not allow_unproven:
+            raise FmlError(
+                "%s 只是 prop 声明，还没证过，不能当已证命题用" % dotted,
+                line, col)
+        return f
 
     # ---------- 参数求值 ----------
 
-    def eval_arg(self, arg, scope, line, col):
+    def eval_arg(self, arg, scope, line, col, allow_unproven=False):
         if isinstance(arg, Action):
             return self.eval_action(arg, scope, line, col)
         if isinstance(arg, ArgFormula):
@@ -1176,7 +1196,8 @@ class Checker:
         if isinstance(arg, ArgTerm):
             raise FmlError("这里要的是名字，不是项 %s" % render_term(arg.term),
                            line, col)
-        f = self.resolve_formula(arg.name, scope, line, col)
+        f = self.resolve_formula(arg.name, scope, line, col,
+                                 allow_unproven=allow_unproven)
         for v, t in arg.insts:
             f = self.do_inst(f, v, t, scope, line, col)
         return f
@@ -1190,12 +1211,6 @@ class Checker:
         if isinstance(arg, ArgTerm):
             raise FmlError("apply 的前提不能是项 %s" % render_term(arg.term),
                            line, col)
-        if isinstance(arg, ArgName):
-            kind, _ = self.resolve(arg.name, scope, line, col)
-            if kind not in ("axiom", "proven", "step", "assumption"):
-                raise FmlError(
-                    "%s 只是 prop 声明，还没证过，不能当前提" % arg.name,
-                    line, col)
         return self.eval_arg(arg, scope, line, col)
 
     def arg_term(self, arg, scope, line, col):
@@ -1299,8 +1314,9 @@ class Checker:
             named = [self.arg_name(a, line, col, "or 的参数") for a in act.args]
             established = []
             for name in named:
-                # 先确认名字确实可解析（未声明 / 前向引用照样报错）
-                self.resolve_formula(name, scope, line, col)
+                # 先确认名字确实可解析（未声明 / 前向引用照样报错）；
+                # 这里允许指向未证的 prop 声明——它只是用来凑「或」的另一边。
+                self.resolve(name, scope, line, col)
                 established.append(self.is_established(name, scope))
             if not any(established):
                 raise FmlError(
@@ -1308,13 +1324,14 @@ class Checker:
                     "  左边   %s\n  右边   %s\n"
                     "需要至少一个公理、已证的 prop，或本证明里已证出的步骤"
                     % (named[0], named[1]), line, col)
-            return FOr(self.resolve_formula(named[0], scope, line, col),
-                       self.resolve_formula(named[1], scope, line, col))
+            return FOr(self.resolve(named[0], scope, line, col)[1],
+                       self.resolve(named[1], scope, line, col)[1])
 
         if k == "rename":
             if len(act.args) != 3:
                 raise FmlError("rename 需要三个参数：rename[命题, x, y]", line, col)
-            f = self.eval_arg(act.args[0], scope, line, col)
+            # rename 只是给绑定变量换个名字，等价变换，所以允许对未证的 prop 声明用
+            f = self.eval_arg(act.args[0], scope, line, col, allow_unproven=True)
             x = self.arg_name(act.args[1], line, col, "rename 的旧变量名")
             y = self.arg_name(act.args[2], line, col, "rename 的新变量名")
             if x == y:
@@ -1430,7 +1447,11 @@ class Checker:
         if self.branch_stack[-1][label]:
             raise FmlError(
                 "cases 的 %s 分支里出现了两个 qed" % label, line, col)
-        _, f = self.resolve(st.action.ref, scope, line, col)
+        kind, f = self.resolve(st.action.ref, scope, line, col)
+        if kind == "prop":
+            raise FmlError(
+                "%s 只是 prop 声明，还没证过，不能拿来 qed" % st.action.ref,
+                line, col)
         if f != goal:
             raise FmlError(
                 "cases 的 %s 分支和声明的目标对不上：\n  目标     %s\n  这一支   %s"
@@ -1504,6 +1525,10 @@ class Checker:
             raise FmlError(
                 "qed 不能指向单个假设 %s，要指向整条蕴含（如 h.a）"
                 % st.action.ref, line, col)
+        if kind == "prop":
+            raise FmlError(
+                "%s 只是 prop 声明，还没证过，不能拿来 qed" % st.action.ref,
+                line, col)
         if self.qed_seen:
             raise FmlError("同一个证明里出现了两个 qed", line, col)
         if not self.matches_goal(f):

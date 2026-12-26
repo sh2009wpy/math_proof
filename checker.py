@@ -47,7 +47,7 @@ class FmlError(Exception):
 # 词法
 # ============================================================
 
-PUNCTS = ["->", "&", "|", "~", "=", ";", "{", "}", "(", ")", "[", "]", ":", ".", ","]
+PUNCTS = ["->", "<=>", "&", "|", "~", "=", ";", "{", "}", "(", ")", "[", "]", ":", ".", ","]
 
 
 @dataclass
@@ -243,6 +243,43 @@ def subst_term(t, var, repl):
     return Term(t.name, tuple(subst_term(a, var, repl) for a in t.args))
 
 
+def subst_term_map(t, mapping):
+    """同时把多个变量名换成项（定义展开用；避免逐个代入时互相污染）。"""
+    if not t.args:
+        return mapping.get(t.name, t)
+    return Term(t.name, tuple(subst_term_map(a, mapping) for a in t.args))
+
+
+def subst_formula_map(f, mapping, line=None, col=None):
+    """同时把公式里的多个变量名换成项，带捕获检查（定义展开用）。"""
+    if isinstance(f, FAtom):
+        return FAtom(f.name, tuple(subst_term_map(t, mapping) for t in f.args))
+    if isinstance(f, FEq):
+        return FEq(subst_term_map(f.lhs, mapping), subst_term_map(f.rhs, mapping))
+    if isinstance(f, FNot):
+        return FNot(subst_formula_map(f.sub, mapping, line, col))
+    if isinstance(f, FFalse):
+        return f
+    if isinstance(f, FAnd):
+        return FAnd(subst_formula_map(f.a, mapping, line, col),
+                    subst_formula_map(f.b, mapping, line, col))
+    if isinstance(f, FOr):
+        return FOr(subst_formula_map(f.a, mapping, line, col),
+                   subst_formula_map(f.b, mapping, line, col))
+    if isinstance(f, FImp):
+        return FImp(subst_formula_map(f.a, mapping, line, col),
+                    subst_formula_map(f.b, mapping, line, col))
+    if isinstance(f, FAny):
+        for repl in mapping.values():
+            if f.var in free_vars_term(repl):
+                raise FmlError(
+                    "变量捕获：代入项里的 %s 会被 any %s 捕获；"
+                    "请改定义里的量词名，或先用 rename 把名字错开"
+                    % (f.var, f.var), line, col)
+        return FAny(f.var, subst_formula_map(f.body, mapping, line, col))
+    raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
+
+
 def subst(f, var, repl, line=None, col=None):
     """把公式里自由的 var 换成项 repl（捕获检查，撞上就报错）。"""
     if isinstance(f, FAtom):
@@ -352,6 +389,20 @@ class DPred:
 class DProp:
     name: str
     formula: object
+    line: int
+    col: int
+
+
+@dataclass
+class DDef:
+    """定义声明（顶层或步骤位置）：`def f(x) = 项;` / `def P(x) <=> 公式;`。
+
+    定义是保守扩张：检查时把符号展开成右边，不需要证明，也不能当公理。
+    """
+    name: str
+    params: tuple
+    kind: str           # "func" | "pred"
+    body: object        # 已展开的项或公式
     line: int
     col: int
 
@@ -541,6 +592,8 @@ class Parser:
                 if self.at(";"):
                     self.advance()
                 decls.append(DProof(name, steps, t.line, t.col))
+            elif kw == "def":
+                decls.append(self.parse_def(t.line, t.col))
             else:
                 raise FmlError("未知的声明关键字 %r" % kw, t.line, t.col)
         return decls
@@ -549,8 +602,42 @@ class Parser:
     def parse_steps(self):
         steps = []
         while not self.at("}") and self.peek().kind != "eof":
+            t = self.peek()
+            # `def 名字 ...`：局部定义（`def: ...` 这种步骤名不算）
+            if (t.kind == "id" and t.value == "def"
+                    and self.peek(1).kind == "id" and not self.at(":", 1)):
+                self.advance()
+                steps.append(self.parse_def(t.line, t.col))
+                continue
             steps.append(self.parse_step())
         return steps
+
+    def parse_def(self, line, col):
+        """解析 `def 名字[(参数, ...)] = 项;` 或 `<=> 公式;`（`def` 已读掉）。"""
+        name = self.expect_id().value
+        params = []
+        if self.at("("):
+            self.advance()
+            if not self.at(")"):
+                while True:
+                    params.append(self.expect_id().value)
+                    if self.at(","):
+                        self.advance()
+                        continue
+                    break
+            self.expect(")")
+        if self.at("="):
+            self.advance()
+            body = self.parse_term()
+            self.expect(";")
+            return DDef(name, tuple(params), "func", body, line, col)
+        if self.at("<=>"):
+            self.advance()
+            body = self.parse_formula()
+            self.expect(";")
+            return DDef(name, tuple(params), "pred", body, line, col)
+        raise FmlError("def 后面要写 `= 项`（函数定义）或 `<=> 公式`（谓词定义）",
+                       line, col)
 
     def parse_step(self):
         t = self.peek()
@@ -839,6 +926,7 @@ class Program:
         self.preds = {}       # 名字 -> 元数
         self.props = {}       # 名字 -> 公式
         self.axioms = set()
+        self.defs = {}        # 名字 -> DDef（顶层定义）
 
 
 def check_term(t, bound, prog, line, col):
@@ -925,6 +1013,7 @@ class Scope:
         self.steps = {}     # 名字 -> 公式
         self.blocks = {}    # 名字 -> AssumeBlock
         self.vars = set()   # 量词变量 / 归纳变量
+        self.defs = {}      # 名字 -> DDef（本块的局部定义）
 
     def add_var(self, v):
         self.vars.add(v)
@@ -945,6 +1034,14 @@ class Scope:
             s = s.parent
         return None
 
+    def find_def(self, n):
+        s = self
+        while s is not None:
+            if n in s.defs:
+                return s.defs[n]
+            s = s.parent
+        return None
+
     def var_names(self):
         out = set()
         s = self
@@ -957,7 +1054,7 @@ class Scope:
         out = set()
         s = self
         while s is not None:
-            out |= set(s.steps) | set(s.blocks) | s.vars
+            out |= set(s.steps) | set(s.blocks) | s.vars | set(s.defs)
             s = s.parent
         return out
 
@@ -1055,6 +1152,104 @@ class Checker:
             return True
         return "." not in name and name in scope.steps
 
+    # ---------- 定义展开 ----------
+
+    def lookup_def(self, name, scope):
+        if scope is not None:
+            d = scope.find_def(name)
+            if d is not None:
+                return d
+        return self.prog.defs.get(name)
+
+    def expand_term(self, t, scope, line, col):
+        """把项里的定义符号展开成右边的项（保守扩张，纯语法替换）。"""
+        d = self.lookup_def(t.name, scope)
+        if d is not None and d.kind == "pred":
+            raise FmlError("%s 是谓词，不能当项用" % d.name, line, col)
+        if d is not None and d.kind == "func":
+            if len(t.args) != len(d.params):
+                raise FmlError(
+                    "函数 %s 需要 %d 个参数，实际给了 %d 个"
+                    % (d.name, len(d.params), len(t.args)), line, col)
+            args = [self.expand_term(a, scope, line, col) for a in t.args]
+            return subst_term_map(d.body, dict(zip(d.params, args)))
+        if not t.args:
+            return t
+        return Term(t.name, tuple(self.expand_term(a, scope, line, col)
+                                  for a in t.args))
+
+    def expand_formula(self, f, scope, line, col):
+        """把公式里的定义符号展开成右边的公式（带捕获检查）。"""
+        if isinstance(f, FAtom):
+            d = self.lookup_def(f.name, scope)
+            if d is not None and d.kind == "func":
+                raise FmlError("%s 是函数，不能当谓词用" % d.name, line, col)
+            if d is not None and d.kind == "pred":
+                if len(f.args) != len(d.params):
+                    raise FmlError(
+                        "谓词 %s 需要 %d 个参数，实际给了 %d 个"
+                        % (d.name, len(d.params), len(f.args)), line, col)
+                args = [self.expand_term(t, scope, line, col) for t in f.args]
+                return subst_formula_map(d.body, dict(zip(d.params, args)),
+                                         line, col)
+            return FAtom(f.name, tuple(self.expand_term(t, scope, line, col)
+                                       for t in f.args))
+        if isinstance(f, FEq):
+            return FEq(self.expand_term(f.lhs, scope, line, col),
+                       self.expand_term(f.rhs, scope, line, col))
+        if isinstance(f, FNot):
+            return FNot(self.expand_formula(f.sub, scope, line, col))
+        if isinstance(f, FFalse):
+            return f
+        if isinstance(f, FAnd):
+            return FAnd(self.expand_formula(f.a, scope, line, col),
+                        self.expand_formula(f.b, scope, line, col))
+        if isinstance(f, FOr):
+            return FOr(self.expand_formula(f.a, scope, line, col),
+                       self.expand_formula(f.b, scope, line, col))
+        if isinstance(f, FImp):
+            return FImp(self.expand_formula(f.a, scope, line, col),
+                        self.expand_formula(f.b, scope, line, col))
+        if isinstance(f, FAny):
+            return FAny(f.var, self.expand_formula(f.body, scope, line, col))
+        raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
+
+    def _check_def(self, d, scope):
+        """检查并展开一条定义声明，返回 body 已展开的 DDef。"""
+        prog = self.prog
+        line, col = d.line, d.col
+        if d.name == "false":
+            raise FmlError("false 是内置的恒假命题，不能当定义的名字", line, col)
+        if (d.name in prog.funcs or d.name in prog.preds
+                or d.name in prog.props or d.name in prog.defs):
+            raise FmlError("名字 %s 已经声明过了" % d.name, line, col)
+        if scope is not None and d.name in scope.local_names():
+            raise FmlError("名字 %s 在本作用域里已经用了" % d.name, line, col)
+        seen = set()
+        for p in d.params:
+            if p == "false":
+                raise FmlError("定义 %s 的参数不能叫 false" % d.name, line, col)
+            if p in seen:
+                raise FmlError("定义 %s 的参数 %s 重复了" % (d.name, p),
+                               line, col)
+            seen.add(p)
+            if (p in prog.funcs or p in prog.preds
+                    or p in prog.props or p in prog.defs):
+                raise FmlError(
+                    "定义 %s 的参数 %s 和已声明的名字重名" % (d.name, p),
+                    line, col)
+            if scope is not None and p in scope.local_names():
+                raise FmlError(
+                    "定义 %s 的参数 %s 和外层已有的名字重名" % (d.name, p),
+                    line, col)
+        if d.kind == "func":
+            body = self.expand_term(d.body, scope, line, col)
+            check_term(body, set(d.params), prog, line, col)
+        else:
+            body = self.expand_formula(d.body, scope, line, col)
+            check_formula(body, set(d.params), prog, line, col)
+        return DDef(d.name, d.params, d.kind, body, line, col)
+
     # ---------- 声明 ----------
 
     def do_decl(self, d):
@@ -1065,10 +1260,18 @@ class Checker:
         elif isinstance(d, DPred):
             self._declare(d.name, "谓词", d.line, d.col)
             prog.preds[d.name] = d.arity
+        elif isinstance(d, DDef):
+            checked = self._check_def(d, None)
+            if checked.kind == "func":
+                prog.funcs[checked.name] = len(checked.params)
+            else:
+                prog.preds[checked.name] = len(checked.params)
+            prog.defs[checked.name] = checked
         elif isinstance(d, DProp):
             self._declare(d.name, "命题", d.line, d.col)
-            check_formula(d.formula, set(), prog, d.line, d.col)
-            prog.props[d.name] = d.formula
+            f = self.expand_formula(d.formula, None, d.line, d.col)
+            check_formula(f, set(), prog, d.line, d.col)
+            prog.props[d.name] = f
         elif isinstance(d, DAxiom):
             for n in d.names:
                 if n not in prog.props:
@@ -1084,7 +1287,8 @@ class Checker:
         prog = self.prog
         if name == "false":
             raise FmlError("false 是内置的恒假命题，不能当声明的名字", line, col)
-        if name in prog.funcs or name in prog.preds or name in prog.props:
+        if (name in prog.funcs or name in prog.preds
+                or name in prog.props or name in prog.defs):
             raise FmlError("名字 %s 已经声明过了" % name, line, col)
 
     def check_proof(self, d):
@@ -1120,6 +1324,10 @@ class Checker:
         不是给整条 proof 收尾，而是**对着 cases 目标**交代「这一支证到了」。
         """
         for st in steps:
+            if isinstance(st, DDef):
+                checked = self._check_def(st, scope)
+                scope.defs[checked.name] = checked
+                continue
             act = st.action
             if act.kind == "assume":
                 self.eval_assume(st, scope)
@@ -1156,6 +1364,9 @@ class Checker:
                 % st.name, st.line, st.col)
         if st.name == "false":
             raise FmlError("步骤名 false 是保留字，换一个", st.line, st.col)
+        if st.name in self.prog.defs or scope.find_def(st.name) is not None:
+            raise FmlError("步骤名 %s 和定义名重名，换一个" % st.name,
+                           st.line, st.col)
         if st.name in scope.steps or st.name in scope.blocks:
             raise FmlError("名字 %s 在本作用域里已经用了" % st.name,
                            st.line, st.col)
@@ -1205,13 +1416,10 @@ class Checker:
             f = FImp(b.hyp, f)
         return ("step", f)
 
-    def resolve_formula(self, dotted, scope, line, col, allow_unproven=False):
-        """取一条「手里确实有」的公式：未证的 prop 声明不算。
-
-        唯一例外是 `rename`：它只做绑定变量改名，等价变换不要求原命题已证。
-        """
+    def resolve_formula(self, dotted, scope, line, col):
+        """取一条「手里确实有」的公式：未证的 prop 声明不算。"""
         kind, f = self.resolve(dotted, scope, line, col)
-        if kind == "prop" and not allow_unproven:
+        if kind == "prop":
             raise FmlError(
                 "%s 只是 prop 声明，还没证过，不能当已证命题用" % dotted,
                 line, col)
@@ -1219,18 +1427,20 @@ class Checker:
 
     # ---------- 参数求值 ----------
 
-    def eval_arg(self, arg, scope, line, col, allow_unproven=False):
+    def eval_arg(self, arg, scope, line, col):
         if isinstance(arg, Action):
             return self.eval_action(arg, scope, line, col)
         if isinstance(arg, ArgFormula):
-            f = arg.formula
-            check_formula(f, scope.var_names(), self.prog, line, col)
-            return f
+            # 内联公式没有经过任何证明，不能当已证前提用。
+            # 只有 efq / lem 的参数是公式，走 eval_formula_arg。
+            raise FmlError(
+                "这里要的是一个已证的步骤名（或嵌套动作），不能直接写公式 %s；"
+                "只有 efq / lem 的参数才直接写公式" % render(arg.formula),
+                line, col)
         if isinstance(arg, ArgTerm):
             raise FmlError("这里要的是名字，不是项 %s" % render_term(arg.term),
                            line, col)
-        f = self.resolve_formula(arg.name, scope, line, col,
-                                 allow_unproven=allow_unproven)
+        f = self.resolve_formula(arg.name, scope, line, col)
         for v, t in arg.insts:
             f = self.do_inst(f, v, t, scope, line, col)
         return f
@@ -1255,6 +1465,7 @@ class Checker:
             raise FmlError("这里要的是一个项", line, col)
         else:
             raise FmlError("这里要的是一个项（不能是动作）", line, col)
+        t = self.expand_term(t, scope, line, col)
         check_term(t, scope.var_names(), self.prog, line, col)
         return t
 
@@ -1285,6 +1496,7 @@ class Checker:
             f = FAtom(arg.term.name, arg.term.args)
         else:
             raise FmlError("这里要的是一个公式", line, col)
+        f = self.expand_formula(f, scope, line, col)
         check_formula(f, scope.var_names(), self.prog, line, col)
         return f
 
@@ -1441,8 +1653,7 @@ class Checker:
         if k == "rename":
             if len(act.args) != 3:
                 raise FmlError("rename 需要三个参数：rename[命题, x, y]", line, col)
-            # rename 只是给绑定变量换个名字，等价变换，所以允许对未证的 prop 声明用
-            f = self.eval_arg(act.args[0], scope, line, col, allow_unproven=True)
+            f = self.eval_arg(act.args[0], scope, line, col)
             x = self.arg_name(act.args[1], line, col, "rename 的旧变量名")
             y = self.arg_name(act.args[2], line, col, "rename 的新变量名")
             if x == y:
@@ -1450,7 +1661,8 @@ class Checker:
             if y == "false":
                 raise FmlError("rename 的新名字 false 是保留字，换一个", line, col)
             prog = self.prog
-            if (y in prog.funcs or y in prog.preds or y in prog.props):
+            if (y in prog.funcs or y in prog.preds or y in prog.props
+                    or scope.find_def(y) is not None):
                 raise FmlError(
                     "rename 的新名字 %s 和已声明的名字重了" % y, line, col)
             renamed, found = rename_bound_variable(f, x, y, line, col)
@@ -1463,6 +1675,7 @@ class Checker:
         raise FmlError("动作 %s 不能出现在这里" % k, line, col)
 
     def do_inst(self, f, var, term, scope, line, col):
+        term = self.expand_term(term, scope, line, col)
         check_term(term, scope.var_names(), self.prog, line, col)
         if not isinstance(f, FAny):
             raise FmlError(
@@ -1492,8 +1705,9 @@ class Checker:
         if st.name is None:
             raise FmlError("assume 必须有名字", st.line, st.col)
         self._fresh_step_name(st, scope)
-        check_formula(st.action.hyp, scope.var_names(), self.prog, st.line, st.col)
-        blk = AssumeBlock(st.name, st.action.hyp, st.line, st.col)
+        hyp = self.expand_formula(st.action.hyp, scope, st.line, st.col)
+        check_formula(hyp, scope.var_names(), self.prog, st.line, st.col)
+        blk = AssumeBlock(st.name, hyp, st.line, st.col)
         body = Scope(parent=scope)
         body.blocks[st.name] = blk
         self.run_steps(st.action.body, body, allow_qed=False)
@@ -1517,6 +1731,7 @@ class Checker:
         if goal is None:
             raise FmlError(
                 "cases 前面要写清要证明什么，例如 `c: R cases[h] { … };`", line, col)
+        goal = self.expand_formula(goal, scope, line, col)
         check_formula(goal, scope.var_names(), self.prog, line, col)
 
         disjunction = self.resolve_formula(act.ref, scope, line, col)
@@ -1533,6 +1748,13 @@ class Checker:
                 if name in ALL_ACTIONS:
                     raise FmlError(
                         "cases 分支的假设名 %s 和动作关键字重名，换一个" % name,
+                        line, col)
+                if name == "false":
+                    raise FmlError(
+                        "cases 分支的假设名 false 是保留字，换一个", line, col)
+                if name in self.prog.defs:
+                    raise FmlError(
+                        "cases 分支的假设名 %s 和定义名重名，换一个" % name,
                         line, col)
                 if name in scope.local_names():
                     raise FmlError(

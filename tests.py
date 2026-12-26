@@ -162,6 +162,148 @@ proof g {
 };
 """, False, "变量捕获"),
 
+    # ---------------- 定义 def ----------------
+    case("0 元函数定义：def one = succ(zero)", """
+func zero: 0; func succ: 1;
+def one = succ(zero);
+prop g succ(zero) = one;
+proof g {
+    r: refl[one];
+    qed r;
+};
+""", True),
+    case("带参数函数定义：def double(x) = add(x, x)", """
+func a: 0; func add: 2;
+def double(x) = add(x, x);
+prop g double(a) = add(a, a);
+proof g {
+    r: refl[double(a)];
+    qed r;
+};
+""", True),
+    case("谓词定义：def Alias(x) <=> P(x)", """
+func a: 0; pred P: 1;
+def Alias(x) <=> P(x);
+prop g Alias(a) -> P(a);
+proof g {
+    h: assume Alias(a) { a1: h; };
+    qed h.a1;
+};
+""", True),
+    case("0 元谓词定义：def True <=> zero = zero", """
+func zero: 0;
+def True <=> zero = zero;
+prop g True;
+proof g {
+    r: refl[zero];
+    qed r;
+};
+""", True),
+    case("定义可以引用先前定义", """
+func zero: 0; func succ: 1;
+def one = succ(zero);
+def two = succ(one);
+prop g two = succ(succ(zero));
+proof g {
+    r: refl[two];
+    qed r;
+};
+""", True),
+    case("proof 内局部定义", """
+func zero: 0; func succ: 1;
+prop g succ(zero) = succ(zero);
+proof g {
+    def one = succ(zero);
+    r: refl[one];
+    qed r;
+};
+""", True),
+    case("assume 块内局部定义", """
+func zero: 0; func succ: 1;
+prop g succ(zero) = succ(zero) -> succ(zero) = succ(zero);
+proof g {
+    h: assume succ(zero) = succ(zero) {
+        def one = succ(zero);
+        r: refl[one];
+    };
+    qed h.r;
+};
+""", True),
+    case("lem / efq 的公式参数可用定义谓词", """
+func zero: 0;
+def True <=> zero = zero;
+prop g True | ~True;
+proof g {
+    c: lem[True];
+    qed c;
+};
+""", True),
+    case("报错：局部定义不泄漏到块外", """
+func zero: 0; func succ: 1;
+prop g succ(zero) = succ(zero);
+proof g {
+    h: assume succ(zero) = succ(zero) {
+        def one = succ(zero);
+        r: refl[one];
+    };
+    r: refl[one];
+    qed r;
+};
+""", False, "未声明的名字 one"),
+    case("报错：递归定义（自引用）", """
+func zero: 0;
+def f(x) = f(x);
+""", False, "未声明的函数 f"),
+    case("报错：定义不能前向引用", """
+func zero: 0; func succ: 1;
+def two = succ(one);
+def one = succ(zero);
+""", False, "未声明的名字 one"),
+    case("报错：定义参数重复", """
+func zero: 0;
+def f(x, x) = x;
+""", False, "参数 x 重复了"),
+    case("报错：定义体含自由变量", """
+func zero: 0; func add: 2;
+def f(x) = add(x, y);
+""", False, "未声明的名字 y"),
+    case("报错：定义名和已有声明重名", """
+func zero: 0;
+def zero = zero;
+""", False, "已经声明过了"),
+    case("报错：def 不能当公理", """
+func zero: 0;
+def True <=> zero = zero;
+axiom: True;
+""", False, "还没有声明成 prop"),
+    case("报错：定义展开时变量捕获", """
+pred Q: 2;
+def P(x) <=> any y { Q(x, y) };
+prop g any y { P(y) };
+proof g {
+    h: assume P(y) { a: h; };
+    qed h.a;
+};
+""", False, "变量捕获"),
+    case("报错：定义符号元数不符", """
+func zero: 0;
+def f(x) = x;
+prop g f = zero;
+proof g {
+    r: refl[f];
+    qed r;
+};
+""", False, "需要 1 个参数"),
+    case("报错：步骤名和定义名重名", """
+func zero: 0;
+prop g zero = zero;
+proof g {
+    def one = zero;
+    one: refl[zero];
+    qed one;
+};
+""", False, "和定义名重名"),
+
     # ---------------- 否定与经典逻辑 ----------------
     case("否定引入 not_intro：P -> false ⇒ ~P", """
 pred P: 0;
@@ -313,6 +455,91 @@ proof g {
     qed c;
 };
 """, False, "要写公式本身"),
+    case("lem 的公式参数含 &：lem[P & Q]", """
+pred P: 0; pred Q: 0;
+prop g (P & Q) | ~(P & Q);
+proof g {
+    c: lem[P & Q];
+    qed c;
+};
+""", True),
+    case("efq 的公式参数含 =：efq[a = b]", """
+func a: 0; func b: 0;
+prop g false -> a = b;
+proof g {
+    e: efq[a = b];
+    qed e;
+};
+""", True),
+    case("报错：absurd 不能拿内联公式当已证前提", """
+pred P: 0; pred Q: 0;
+prop g false;
+proof g {
+    f: absurd[Q & P, ~(Q & P)];
+    qed f;
+};
+""", False, "不能直接写公式"),
+    case("报错：left 不能拿内联公式当已证前提", """
+pred P: 0; pred Q: 0;
+prop g Q;
+proof g {
+    l: left[Q & P];
+    qed l;
+};
+""", False, "不能直接写公式"),
+    case("报错：not_intro 不能拿内联公式当已证前提", """
+pred Q: 0;
+prop g ~Q;
+proof g {
+    n: not_intro[Q -> false];
+    qed n;
+};
+""", False, "不能直接写公式"),
+    case("报错：dne 不能拿内联公式当已证前提", """
+pred Q: 0;
+prop g Q;
+proof g {
+    d: dne[~~Q];
+    qed d;
+};
+""", False, "不能直接写公式"),
+    case("报错：apply 不能拿内联公式当已证前提", """
+pred P: 0; pred Q: 0;
+prop g Q;
+proof g {
+    q: apply[Q & P -> Q, Q & P];
+    qed q;
+};
+""", False, "不能直接写公式"),
+    case("报错：and 不能拿内联公式当已证前提", """
+pred P: 0; pred Q: 0;
+prop hP P;
+axiom: hP;
+prop g (P & Q) & P;
+proof g {
+    c: and[P & Q, hP];
+    qed c;
+};
+""", False, "不能直接写公式"),
+    case("报错：sym 不能拿内联公式当已证前提", """
+func a: 0; func b: 0;
+prop g b = a;
+proof g {
+    s: sym[a = b];
+    qed s;
+};
+""", False, "不能直接写公式"),
+    case("报错：rw 的目标不能拿内联公式当已证前提", """
+func a: 0;
+pred P: 1;
+prop g P(a);
+proof g {
+    e: refl[a];
+    r: rw[e, P(a) & P(a)];
+    l: left[r];
+    qed l;
+};
+""", False, "不能直接写公式"),
 
     # ---------------- 蕴含消去 apply ----------------
     case("嵌套动作 apply[apply[...], ...]", NAT + """
@@ -422,18 +649,6 @@ proof g {
     qed c;
 };
 """, True),
-    case("参数位置的内联公式含 & 和 =", """
-pred P: 0; pred Q: 0;
-func a: 0; func b: 0;
-prop hP P; prop hQ Q;
-axiom: hP, hQ;
-prop g (P & Q) & P;
-proof g {
-    c: and[P & Q, hP];
-    qed c;
-};
-""", True),
-
     # ---------------- 假设 assume 与 h.a ----------------
     case("assume + and + h.a", """
 pred P: 0;
@@ -485,6 +700,7 @@ proof g {
     case("rename 改内层量词（不是最外层那个）", """
 pred P: 2;
 prop h any x { any y { P(x, y) } };
+axiom: h;
 prop g any x { any w { P(x, w) } };
 proof g {
     a: rename[h, y, w];
@@ -494,6 +710,7 @@ proof g {
     case("rename 配合实例化避开变量捕获", """
 pred P: 2;
 prop h any x { any y { P(x, y) } };
+axiom: h;
 prop g any y { any w { P(y, w) } };
 proof g {
     r: rename[h, y, w];
@@ -501,9 +718,21 @@ proof g {
     qed a;
 };
 """, True),
+    case("报错：rename 不能拿未证的 prop 当来源", """
+func zero: 0;
+pred P: 1;
+prop h any x { P(x) };
+prop g P(zero);
+proof g {
+    r: rename[h, x, y];
+    u: r[y: zero];
+    qed u;
+};
+""", False, "只是 prop 声明"),
     case("报错：rename 的新名字会撞车", """
 pred P: 2;
 prop h any x { any z { P(x, z) } };
+axiom: h;
 prop g any q { any z { P(q, z) } };
 proof g {
     a: rename[h, x, z];
@@ -512,6 +741,7 @@ proof g {
 """, False, "改名会撞车"),
     case("报错：rename 的新名字和声明重名", NAT + """
 prop h any x { belong(x, Nat) };
+axiom: h;
 prop g any z { belong(z, Nat) };
 proof g {
     a: rename[h, x, succ];

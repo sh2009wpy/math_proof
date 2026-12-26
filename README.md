@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/version-0.2.1-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-![Tests](https://img.shields.io/badge/tests-48%20passed-success)
+![Tests](https://img.shields.io/badge/tests-64%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
@@ -12,7 +12,7 @@
 - 单文件 `checker.py`，1500 余行，**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
 - 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
-- 自带 48 条自测，**每条只管一件事**；`examples/` 里有从文档 §6 的归纳例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
+- 自带 64 条自测，**每条只管一件事**；`examples/` 里有从文档 §6 的归纳例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
 
 ```console
 $ python checker.py examples/comm_add.fml
@@ -46,8 +46,9 @@ python checker.py examples/doc_section6.fml      # 带归纳的完整例子
 python checker.py examples/comm_add.fml          # 加法交换律（88 步，逐步骤注释）
 python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ 单射公理）
 python checker.py examples/or_demo.fml           # 或的引入与消去（两个小例子）
+python checker.py examples/neg_demo.fml          # 否定与经典逻辑（矛盾律、逆否、德摩根）
 python checker.py --version                      # fml-checker 0.2.1（FML 语言规范 v1.0）
-python tests.py                                  # 全部自测（48 条）
+python tests.py                                  # 全部自测（64 条）
 ```
 
 要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
@@ -154,6 +155,11 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 | 合取 | `left[..]`、`right[..]`、`and[.., ..]` | 拆分与合并 |
 | 或引入 | `or[h1, h2]` | 两个都是名字；至少一个确实为真 ⇒ `h1 \| h2`（顺序按参数） |
 | 或消去 | `c: C cases[h] { left: l { …; qed x; }; right: r { …; qed y; }; };` | 两支各假设一边、各自 `qed` 到 `C` ⇒ `C` |
+| 否定引入 | `n: not_intro[h]` | `h : A -> false` ⇒ `~A` |
+| 否定消去 | `f: absurd[a, na]` | `A` 与 `~A` 互为否定 ⇒ `false` |
+| 爆炸律 | `e: efq[A]` | 不用前提，得 `false -> A` |
+| 排中律 | `c: lem[A]` | 得 `A \| ~A` |
+| 双重否定 | `n: dni[h]`、`d: dne[h]` | `A` ⇒ `~~A`；`~~A` ⇒ `A` |
 | 变量改名 | `rename[命题, x, y]` | 任意一层的绑定变量都能改，主动避开变量捕获 |
 | 蕴含引入 | `assume A { … };` → `块.步骤` | 整块等于 `A -> 步骤` |
 | 归纳 | `ind[x] { base: …; step: … };` | 结果 `any x { belong(x,Nat) -> P(x) }` |
@@ -187,7 +193,7 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 
 诚实列一下，全部对应 `FML_GRAMMAR.md` 第 7 节：
 
-- **只有构造性片段**：`|` 只有引入（`or[h1, h2]`）与消去（`cases`）；矛盾消去、否定规则还没实现
+- **没有存在量词 `∃`**：只有全称 `any`（引入靠 `ind`，消去靠实例化）；否定与经典规则已实现（`not_intro` / `absurd` / `efq` / `lem` / `dni` / `dne`）
 - **`|` 没有交换律**：`or[h1, h2]` 得的就是 `h1 | h2`，而 `qed` 逐字比对，所以 `P | Q` 和 `Q | P` 不算同一条
 - **`or` 的另一边也得写成名字**：想得 `A | B`，就得有一个装着 `B` 的名字（`prop hB B;` 声明即可，不用是公理）
 - **`ind` 只认 `Nat`**：归纳固定用 `belong` / `zero` / `succ` / `Nat` 这套名字，扩到别的类型要先加结构声明
@@ -201,12 +207,13 @@ add_comm            add(x, y) = add(y, x)            （对 x 归纳 + 内层对
 checker.py                  # 全部实现：词法 → 语法 → AST → 名字检查 → 作用域 → 检查
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
 CHANGELOG.md                # 更新记录（检查器版本 0.2.1）
-tests.py                    # 48 条自测，按功能分组，含各种应当报错的用例
+tests.py                    # 64 条自测，按功能分组，含各种应当报错的用例
 examples/
   doc_section6.fml           # 文档 §6 的归纳例子
   comm_add.fml               # 加法交换律
   add_cancel.fml             # 加法消去律
   or_demo.fml                # 或的引入（or）与消去（cases）
+  neg_demo.fml               # 否定与经典逻辑：矛盾律、逆否、爆炸、DNE、德摩根律
 ```
 
 `checker.py` 内部：
@@ -224,14 +231,15 @@ examples/
 
 ```console
 $ python tests.py
-通过 48 / 48
+通过 64 / 64
 ```
 
-48 条用例按功能分成 13 组，每条只验证一件独立的事：示例文件整体回归；声明与名字；
+64 条用例按功能分成 14 组，每条只验证一件独立的事：示例文件整体回归；声明与名字；
 未证的 prop 不能当已证事实（直接引用、用于 `and`、用于 `qed`、用作 `cases` 前提）；
 量词不得遮蔽外层变量（含 `rw` 不捕获）；
 量词实例化（含两种变量捕获）；`apply`；`rw` / `sym` / `refl`；合取；`assume` 与 `h.a`；
-`rename`；`ind` / 目标带 `any` / `qed`；或的引入 `or`；或的消去 `cases`。
+`rename`；`ind` / 目标带 `any` / `qed`；或的引入 `or`；或的消去 `cases`；
+否定与经典逻辑（`not_intro` / `absurd` / `efq` / `lem` / `dni` / `dne`）。
 为了确认不是「凑数」，往 `checker.py` 里逐个注入过 13 种缺陷（判据恒通过、分支不比对目标、
 分支共用作用域、捕获不报错、`qed` 不比对、关键字失效…），每一种都至少让一条用例变红。
 

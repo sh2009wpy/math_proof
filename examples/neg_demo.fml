@@ -1,0 +1,112 @@
+// 否定与经典逻辑的例子：从直觉主义规则一路用到排中律。
+// 共用两个原子命题 P、Q。
+
+pred P: 0;
+pred Q: 0;
+
+// 只为给 or 凑另一边：声明着、不当公理（见 README「or 的另一边也得写成名字」）
+prop hP P;
+prop hQ Q;
+prop hNP ~P;
+prop hNQ ~Q;
+
+// ---------- 例 1：矛盾律 ~(P & ~P)（直觉主义可证） ----------
+// 假设 P & ~P，拆出 P 与 ~P，absurd 得 false，not_intro 收成 ~(P & ~P)。
+prop no_contradiction ~(P & ~P);
+
+proof no_contradiction {
+    h: assume P & ~P {
+        p: left[h];
+        np: right[h];
+        f: absurd[p, np];
+    };
+    n: not_intro[h.f];
+    qed n;
+};
+
+// ---------- 例 2：逆否命题 (P -> Q) -> (~Q -> ~P) ----------
+// 假设 P -> Q 和 ~Q；再假设 P 推出 Q，与 ~Q 矛盾，所以 ~P。
+prop contrapositive (P -> Q) -> (~Q -> ~P);
+
+proof contrapositive {
+    hpq: assume P -> Q {
+        nq: assume ~Q {
+            hp: assume P {
+                q: apply[hpq, hp];
+                f: absurd[q, nq];
+            };
+            np: not_intro[hp.f];
+        };
+    };
+    qed hpq.nq.np;
+};
+
+// ---------- 例 3：矛盾推出任意命题 P -> ~P -> Q（爆炸律 efq） ----------
+prop explosion P -> ~P -> Q;
+
+proof explosion {
+    hp: assume P {
+        hnp: assume ~P {
+            f: absurd[hp, hnp];      // false
+            e: efq[Q];               // false -> Q
+            q: apply[e, f];          // Q
+        };
+    };
+    qed hp.hnp.q;
+};
+
+// ---------- 例 4：双重否定消去 ~~P -> P（排中律 lem + cases） ----------
+// 反证法：排中律给 P | ~P；~P 那支与 ~~P 矛盾，爆炸出 P。
+prop dne_rule ~~P -> P;
+
+proof dne_rule {
+    h: assume ~~P {
+        em: lem[P];
+        c: P cases[em] {
+            left: p_is_true { a: p_is_true; qed a; };
+            right: p_is_false {
+                f: absurd[h, p_is_false];    // ~~P 与 ~P 矛盾
+                e: efq[P];
+                b: apply[e, f];
+                qed b;
+            };
+        };
+    };
+    qed h.c;
+};
+
+// ---------- 例 5：德摩根律 ~(P & Q) -> ~P | ~Q（经典逻辑） ----------
+// 两次排中律分情况：P 真不真、Q 真不真。
+// 只有 P 真且 Q 真时与 ~(P & Q) 矛盾，用 efq 爆炸出目标；
+// 其余情况分别直接得到 ~Q 或 ~P，再用 or 拼出 ~P | ~Q。
+prop de_morgan ~(P & Q) -> ~P | ~Q;
+
+proof de_morgan {
+    h: assume ~(P & Q) {
+        emP: lem[P];
+        c: ~P | ~Q cases[emP] {
+            left: p_true {
+                emQ: lem[Q];
+                d: ~P | ~Q cases[emQ] {
+                    left: q_true {
+                        pq: and[p_true, q_true];
+                        f: absurd[h, pq];        // ~(P & Q) 与 P & Q 矛盾
+                        e: efq[~P | ~Q];
+                        b: apply[e, f];
+                        qed b;
+                    };
+                    right: q_false {
+                        r: or[hNP, q_false];     // 右边 ~Q 为真 ⇒ ~P | ~Q
+                        qed r;
+                    };
+                };
+                qed d;
+            };
+            right: p_false {
+                r: or[p_false, hNQ];             // 左边 ~P 为真 ⇒ ~P | ~Q
+                qed r;
+            };
+        };
+    };
+    qed h.c;
+};

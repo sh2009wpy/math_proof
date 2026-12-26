@@ -26,6 +26,7 @@ EXAMPLE_FILES = {
     "加法交换律（三层归纳 + 两条引理）": "comm_add.fml",
     "加法消去律（∀ 前置 + succ 单射）": "add_cancel.fml",
     "或的引入与消去（or_demo）": "or_demo.fml",
+    "否定与经典逻辑（neg_demo）": "neg_demo.fml",
 }
 
 def case(name, src, ok, fragment=""):
@@ -35,6 +36,7 @@ CASES = [
     # ---------------- 示例文件（整体回归） ----------------
     ("加法交换律（三层归纳 + 两条引理）", None, True, ""),
     ("或的引入与消去（or_demo）", None, True, ""),
+    ("否定与经典逻辑（neg_demo）", None, True, ""),
 
     # ---------------- 声明与名字 ----------------
     case("报错：未声明的名字", """
@@ -160,6 +162,158 @@ proof g {
 };
 """, False, "变量捕获"),
 
+    # ---------------- 否定与经典逻辑 ----------------
+    case("否定引入 not_intro：P -> false ⇒ ~P", """
+pred P: 0;
+prop h P -> false;
+axiom: h;
+prop g ~P;
+proof g {
+    n: not_intro[h];
+    qed n;
+};
+""", True),
+    case("否定引入配合 assume：P -> ~~P", """
+pred P: 0;
+prop g P -> ~~P;
+proof g {
+    h: assume P {
+        n: assume ~P {
+            f: absurd[h, n];
+        };
+        ni: not_intro[n.f];
+    };
+    qed h.ni;
+};
+""", True),
+    case("矛盾 + 爆炸：P 与 ~P ⇒ Q", """
+pred P: 0; pred Q: 0;
+prop hP P;
+prop hNP ~P;
+axiom: hP, hNP;
+prop g Q;
+proof g {
+    f: absurd[hP, hNP];
+    e: efq[Q];
+    q: apply[e, f];
+    qed q;
+};
+""", True),
+    case("absurd 两个参数顺序可换", """
+pred P: 0;
+prop hP P;
+prop hNP ~P;
+axiom: hP, hNP;
+prop g false;
+proof g {
+    f: absurd[hNP, hP];
+    qed f;
+};
+""", True),
+    case("排中律 lem[P]：得 P | ~P", """
+pred P: 0;
+prop g P | ~P;
+proof g {
+    c: lem[P];
+    qed c;
+};
+""", True),
+    case("排中律 + cases 证 ~~P -> P", """
+pred P: 0;
+prop g ~~P -> P;
+proof g {
+    h: assume ~~P {
+        c: lem[P];
+        d: P cases[c] {
+            left: p { a: p; qed a; };
+            right: np {
+                f: absurd[h, np];
+                e: efq[P];
+                b: apply[e, f];
+                qed b;
+            };
+        };
+    };
+    qed h.d;
+};
+""", True),
+    case("双重否定引入 dni：P ⇒ ~~P", """
+pred P: 0;
+prop hP P;
+axiom: hP;
+prop g ~~P;
+proof g {
+    n: dni[hP];
+    qed n;
+};
+""", True),
+    case("双重否定消去 dne：~~P ⇒ P", """
+pred P: 0;
+prop g ~~P -> P;
+proof g {
+    h: assume ~~P {
+        d: dne[h];
+    };
+    qed h.d;
+};
+""", True),
+    case("rw 能重写 ~ 里面的项", """
+func a: 0; func b: 0;
+pred P: 1;
+prop eq b = a;
+prop hb ~P(b);
+axiom: eq, hb;
+prop g ~P(a);
+proof g {
+    r: rw[eq, hb];
+    qed r;
+};
+""", True),
+    case("报错：not_intro 参数不是 A -> false", """
+pred P: 0; pred Q: 0;
+prop h P -> Q;
+axiom: h;
+prop g ~P;
+proof g {
+    n: not_intro[h];
+    qed n;
+};
+""", False, "必须是 A -> false"),
+    case("报错：absurd 两个参数不互补", """
+pred P: 0; pred Q: 0;
+prop hP P;
+prop hQ Q;
+axiom: hP, hQ;
+prop g false;
+proof g {
+    f: absurd[hP, hQ];
+    qed f;
+};
+""", False, "必须互为否定"),
+    case("报错：dne 参数不是 ~~A", """
+pred P: 0;
+prop hP P;
+axiom: hP;
+prop g P;
+proof g {
+    d: dne[hP];
+    qed d;
+};
+""", False, "必须是 ~~A"),
+    case("报错：false 是保留字，不能声明", """
+pred P: 0;
+prop false P;
+""", False, "恒假命题"),
+    case("报错：lem 的参数要写公式，不能写命题名", """
+pred P: 0;
+prop hP P;
+prop g P | ~P;
+proof g {
+    c: lem[hP];
+    qed c;
+};
+""", False, "要写公式本身"),
+
     # ---------------- 蕴含消去 apply ----------------
     case("嵌套动作 apply[apply[...], ...]", NAT + """
 prop h1 belong(zero, Nat);
@@ -265,6 +419,17 @@ axiom: h;
 prop g P & Q;
 proof g {
     c: and[left[h], right[h]];   // 取过 left 后 h 还在，才能再取 right
+    qed c;
+};
+""", True),
+    case("参数位置的内联公式含 & 和 =", """
+pred P: 0; pred Q: 0;
+func a: 0; func b: 0;
+prop hP P; prop hQ Q;
+axiom: hP, hQ;
+prop g (P & Q) & P;
+proof g {
+    c: and[P & Q, hP];
     qed c;
 };
 """, True),

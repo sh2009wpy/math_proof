@@ -57,6 +57,7 @@ Term = VAR | NAME | NAME "(" Term ("," Term)* ")"
 
 Formula = "any" VAR "{" Formula "}"
         | "(" Formula ")"
+        | "false"
         | PredAtom
         | Term "=" Term
         | "~" Formula
@@ -64,6 +65,8 @@ Formula = "any" VAR "{" Formula "}"
         | Formula "|" Formula
         | Formula "->" Formula
 ```
+
+`false` 是内置的恒假命题（保留字，不能声明成名字），由否定消去 `absurd` 产生、爆炸律 `efq` 消费（见 §5.15）。
 
 **优先级**（紧 → 松）：`~` > `&` > `|` > `->`；`->` **右结合**
 （`a -> b -> c` 读作 `a -> (b -> c)`）。
@@ -111,6 +114,12 @@ Formula = "any" VAR "{" Formula "}"
 | 合取引入 | `and[左, 右]` | `A & B` |
 | 或引入 | `or[h1, h2]` | `h1 \| h2`（至少一个为真，见 §5.9） |
 | 或消去 | `c: C cases[h] { left: l { …; qed x; }; right: r { …; qed y; }; };` | `C`（两支各自 qed 到 `C`，见 §5.10） |
+| 否定引入 | `n: not_intro[h]` | `h : A -> false` ⇒ `~A`（见 §5.15） |
+| 否定消去 | `f: absurd[a, na]` | `a : A`、`na : ~A` ⇒ `false` |
+| 爆炸律 | `e: efq[A]` | `false -> A`（`A` 任意公式） |
+| 排中律 | `c: lem[A]` | `A \| ~A` |
+| 双重否定引入 | `n: dni[h]` | `h : A` ⇒ `~~A` |
+| 双重否定消去 | `d: dne[h]` | `h : ~~A` ⇒ `A` |
 | 蕴含引入 | `h: assume A { ... }` | `A -> a` |
 | 归纳 | `i: ind[x] { base: …; step: … }` | `any x { belong(x,Nat) -> P(x) }` |
 | 结论 | `qed 名字;` | — （与目标比对） |
@@ -275,7 +284,7 @@ c: or[h1, h2];      // h1、h2 至少有一个为真 ⇒ c : h1 | h2
   要拿结果当公式用，就写成 `c: or[h1, h2];` 再用 `c`。
 - `qed` 是逐字比对：`P | Q` 和 `Q | P` 不算同一个，顺序要跟参数一致。
 
-**需要「用掉」一个 `A | B` 时**，用 §5.10 的 `cases` 分情况讨论。矛盾消去与否定规则还没实现。
+**需要「用掉」一个 `A | B` 时**，用 §5.10 的 `cases` 分情况讨论。否定与经典规则见 §5.15。
 
 ### 5.10 或的消去 `cases`
 
@@ -417,6 +426,76 @@ proof p2 {
    `ind` 的结论形状（§5.12）固定是 `any x { belong(x,Nat) -> P(x) }`，所以**要归纳的那个变量必须单独占最外层**，
    其余的 `∀` 排在它后面、`->` 前面最优。
 
+### 5.15 否定与经典逻辑
+
+`~` 是独立连接词（不展开成 `A -> false`），配套 1 个内置常量 + 6 条规则：
+
+| 规则 | 写法 | 前提 | 结论 |
+|---|---|---|---|
+| 恒假常量 | `false` | — | `false`（内置，保留字） |
+| 否定引入 ~I | `n: not_intro[h];` | `h : A -> false` | `~A` |
+| 否定消去 ~E | `f: absurd[a, na];` | `a : A`、`na : ~A`（顺序可换） | `false` |
+| 爆炸律 | `e: efq[A];` | 无，`A` 任意公式 | `false -> A` |
+| 排中律 | `c: lem[A];` | 无，`A` 任意公式 | `A \| ~A` |
+| 双重否定引入 | `n: dni[h];` | `h : A` | `~~A` |
+| 双重否定消去 | `d: dne[h];` | `h : ~~A` | `A` |
+
+- `efq` / `lem` 的参数直接写**公式**（`efq[Q]`、`lem[P & Q]`、`lem[belong(x,Nat)]`），不写命题名。
+- 其余四个动作的参数是**步骤/动作**（名字可带实例化或嵌套动作），和其它动作一致。
+- 只有 `efq`、`lem`、`dni`、`dne` 是原语；`absurd` 与 `not_intro` 构成直觉主义否定。
+- `efq` + `lem` / `dne` 让系统具备经典逻辑能力；`lem` 可以直接交给 `cases` 分情况讨论。
+
+**证 `~A`（否定引入）**：假设 `A` 推出矛盾，即 `A -> false`，再用 `not_intro`：
+
+```fml
+pred P: 0;
+prop g P -> ~~P;
+proof g {
+    h: assume P {
+        n: assume ~P {
+            f: absurd[h, n];        // P 与 ~P ⇒ false
+        };                          // n.f : ~P -> false
+        ni: not_intro[n.f];         // ⇒ ~~P
+    };
+    qed h.ni;
+};
+```
+
+**从矛盾推出任意命题**：
+
+```fml
+prop hP P;  prop hNP ~P;
+axiom: hP, hNP;
+prop g Q;
+proof g {
+    f: absurd[hP, hNP];             // false
+    e: efq[Q];                      // false -> Q
+    q: apply[e, f];                 // Q
+    qed q;
+};
+```
+
+**排中律 + 双重否定消去（反证法）**：
+
+```fml
+prop g ~~P -> P;
+proof g {
+    h: assume ~~P {
+        c: lem[P];                  // P | ~P
+        d: P cases[c] {
+            left: p { a: p; qed a; };
+            right: np {
+                f: absurd[h, np];   // ~~P 与 ~P 矛盾
+                e: efq[P];
+                b: apply[e, f];
+                qed b;
+            };
+        };
+    };
+    qed h.d;
+};
+```
+
 ---
 
 ## 6. 完整例子：`any x { belong(x,Nat) -> add(x,zero) = x }`
@@ -467,7 +546,9 @@ proof p {
 
 1. ~~`rw` 的替换位置~~（已定：默认替换**全部**出现处；写 `[2, 4]` 则只换第 2、第 4 个，见 §5.5）
 2. ~~`=` 的替换律是否内建~~（已定：**内建**。`sym` / `refl` 不要前提；传递律不设单独动作，用 `rw` 从中间项换过去，见 §5.5）
-3. 尚缺的规则：矛盾消去、否定（`|` 的引入与消去已实现，见 §5.9、§5.10；`any` 不需要单独引入，见 §5.14）
+3. 否定与经典规则已实现（`not_intro` / `absurd` / `efq` / `lem` / `dni` / `dne`，见 §5.15）；
+   `|` 的引入与消去见 §5.9、§5.10；`any` 不需要单独引入，见 §5.14。
+   仍缺：存在量词 `∃` 及对应的引入 / 消去规则、对 `Nat` 以外结构的归纳
 4. **变量捕获**：`any x { ... any y { ... } }` 实例化时，若代入的项含已被内层绑定的变量会捕获——**检查到就报错**；用户可先用 `rename`（§5.3）把名字错开。
    `rw` 重写时同理：等式右边含某个 `any` 绑定的变量就报错，不会静默捕获。
    另外从源头禁止遮蔽：`any x` 不能和外层已有的变量（含目标拆出的变量、已声明名字）重名（§4），

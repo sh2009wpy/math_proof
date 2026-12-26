@@ -143,6 +143,11 @@ class FNot:
 
 
 @dataclass(frozen=True)
+class FFalse:
+    """恒假命题 `false`：矛盾消去（absurd）的结论、爆炸律（efq）的前提。"""
+
+
+@dataclass(frozen=True)
 class FAnd:
     a: object
     b: object
@@ -184,6 +189,9 @@ def render(f, min_prec=0):
     elif isinstance(f, FNot):
         s = "~" + render(f.sub, 4)
         p = 4
+    elif isinstance(f, FFalse):
+        s = "false"
+        p = 5
     elif isinstance(f, FAnd):
         s = "%s & %s" % (render(f.a, 3), render(f.b, 3))
         p = 3
@@ -243,6 +251,8 @@ def subst(f, var, repl, line=None, col=None):
         return FEq(subst_term(f.lhs, var, repl), subst_term(f.rhs, var, repl))
     if isinstance(f, FNot):
         return FNot(subst(f.sub, var, repl, line, col))
+    if isinstance(f, FFalse):
+        return f
     if isinstance(f, FAnd):
         return FAnd(subst(f.a, var, repl, line, col), subst(f.b, var, repl, line, col))
     if isinstance(f, FOr):
@@ -410,18 +420,20 @@ class Step:
 # ============================================================
 
 KEYWORD_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right",
-                   "and", "or"}
+                   "and", "or", "absurd", "not_intro", "efq", "lem",
+                   "dni", "dne"}
 #: 带 `{ ... }` 分支体的动作（分情况讨论）。
 BRANCH_ACTIONS = {"cases"}
 ALL_ACTIONS = KEYWORD_ACTIONS | BRANCH_ACTIONS | {"assume", "ind", "qed"}
 
 #: 出现在动作参数位置时，说明这是一条内联公式而不是名字或项。
 #: 「或」的另一边是随便哪个公式，写不出名字来，只能直接把它写进参数。
-FORMULA_KEYWORDS = {"any", "true", "false"}
+FORMULA_KEYWORDS = {"any", "false"}
 
 #: 只用「名字 + [ ... ]」的简写动作。其余动作（or、assume、ind…）关键字后面
 #: 直接跟参数字面量或 `{`，不靠 [` 和名字区分。
-BRACKET_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right", "and"}
+BRACKET_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right", "and",
+                   "absurd", "not_intro", "efq", "lem", "dni", "dne"}
 
 
 def is_keyword_action(t, next_tok):
@@ -706,17 +718,25 @@ class Parser:
         return t.kind == "punc" and t.value in BINARY_OPERATORS
 
     def parse_formula_from(self, name, args=()):
-        """已经读掉名字（和它的项参数），把它当公式原子，接着解析「或」及更低优先级。
+        """已经读掉名字（和它的项参数），把它当公式原子，接着解析其余运算符。
 
         只在参数位置用：那里第一个名字已经被当名字读掉了，不能再退回 parse_atom。
+        优先级与 parse_formula 一致：`=` 原子 < `~` < `&` < `|` < `->`。
         """
-        left = FAtom(name, tuple(args))
+        if self.at("="):
+            self.advance()
+            left = FEq(Term(name, tuple(args)), self.parse_term())
+        else:
+            left = FAtom(name, tuple(args))
+        while self.at("&"):
+            self.advance()
+            left = FAnd(left, self.parse_not())
         while self.at("|"):
             self.advance()
             left = FOr(left, self.parse_and())
         if self.at("->"):
             self.advance()
-            return FImp(left, self.parse_imp())
+            left = FImp(left, self.parse_imp())
         return left
 
     def parse_indices(self):
@@ -789,6 +809,9 @@ class Parser:
             body = self.parse_formula()
             self.expect("}")
             return FAny(var, body)
+        if t.kind == "id" and t.value == "false":
+            self.advance()
+            return FFalse()
         if t.value == "(":
             self.advance()
             f = self.parse_formula()
@@ -862,6 +885,8 @@ def check_formula(f, bound, prog, line, col):
         check_term(f.rhs, bound, prog, line, col)
     elif isinstance(f, FNot):
         check_formula(f.sub, bound, prog, line, col)
+    elif isinstance(f, FFalse):
+        pass
     elif isinstance(f, (FAnd, FOr, FImp)):
         check_formula(f.a, bound, prog, line, col)
         check_formula(f.b, bound, prog, line, col)
@@ -870,6 +895,8 @@ def check_formula(f, bound, prog, line, col):
             raise FmlError(
                 "量词变量 %s 和外层已有的变量重名：不允许遮蔽外层变量，请换一个名字"
                 % f.var, line, col)
+        if f.var == "false":
+            raise FmlError("量词变量 false 是保留字，请换一个", line, col)
         if f.var in prog.funcs or f.var in prog.preds or f.var in prog.props:
             raise FmlError(
                 "量词变量 %s 和已声明的名字重名，请换一个" % f.var, line, col)
@@ -965,6 +992,8 @@ def rewrite(formula, lhs, rhs, indices, line, col):
             return FEq(do_term(f.lhs), do_term(f.rhs))
         if isinstance(f, FNot):
             return FNot(do(f.sub))
+        if isinstance(f, FFalse):
+            return f
         if isinstance(f, FAnd):
             return FAnd(do(f.a), do(f.b))
         if isinstance(f, FOr):
@@ -1053,6 +1082,8 @@ class Checker:
 
     def _declare(self, name, what, line, col):
         prog = self.prog
+        if name == "false":
+            raise FmlError("false 是内置的恒假命题，不能当声明的名字", line, col)
         if name in prog.funcs or name in prog.preds or name in prog.props:
             raise FmlError("名字 %s 已经声明过了" % name, line, col)
 
@@ -1123,6 +1154,8 @@ class Checker:
             raise FmlError(
                 "步骤名 %s 和动作关键字重名，换一个（否则会分不清这是名字还是动作）"
                 % st.name, st.line, st.col)
+        if st.name == "false":
+            raise FmlError("步骤名 false 是保留字，换一个", st.line, st.col)
         if st.name in scope.steps or st.name in scope.blocks:
             raise FmlError("名字 %s 在本作用域里已经用了" % st.name,
                            st.line, st.col)
@@ -1232,6 +1265,29 @@ class Checker:
             raise FmlError("%s 必须是名字，不能再叠动作" % what, line, col)
         raise FmlError("%s 必须是名字" % what, line, col)
 
+    def eval_formula_arg(self, arg, scope, line, col):
+        """efq / lem 的公式参数：直接写公式，如 P、P & Q、~P、any x { ... }。
+
+        0 元谓词（`lem[P]`）或带参数的谓词（`lem[belong(x, Nat)]`）在参数位置
+        会被先读成名字 / 项，这里统一转回公式再检查。
+        """
+        if isinstance(arg, Action):
+            raise FmlError("这里要的是公式，不能是动作", line, col)
+        if isinstance(arg, ArgFormula):
+            f = arg.formula
+        elif isinstance(arg, ArgName) and not arg.insts:
+            if arg.name in self.prog.props:
+                raise FmlError(
+                    "%s 是命题名，这里要写公式本身（如 P、P & Q），不能写名字"
+                    % arg.name, line, col)
+            f = FAtom(arg.name, ())
+        elif isinstance(arg, ArgTerm):
+            f = FAtom(arg.term.name, arg.term.args)
+        else:
+            raise FmlError("这里要的是一个公式", line, col)
+        check_formula(f, scope.var_names(), self.prog, line, col)
+        return f
+
     # ---------- 动作求值 ----------
 
     def eval_action(self, act, scope, line, col):
@@ -1327,6 +1383,61 @@ class Checker:
             return FOr(self.resolve(named[0], scope, line, col)[1],
                        self.resolve(named[1], scope, line, col)[1])
 
+        if k == "not_intro":
+            # 否定引入：A -> false  ⇒  ~A
+            if len(act.args) != 1:
+                raise FmlError("not_intro 需要一个参数：not_intro[A -> false]", line, col)
+            f = self.eval_arg(act.args[0], scope, line, col)
+            if not (isinstance(f, FImp) and isinstance(f.b, FFalse)):
+                raise FmlError(
+                    "not_intro 的参数最外层必须是 A -> false，实际是 %s" % render(f),
+                    line, col)
+            return FNot(f.a)
+
+        if k == "absurd":
+            # 否定消去：A 与 ~A  ⇒  false
+            if len(act.args) != 2:
+                raise FmlError("absurd 需要两个参数：absurd[A, ~A]", line, col)
+            x = self.eval_arg(act.args[0], scope, line, col)
+            y = self.eval_arg(act.args[1], scope, line, col)
+            if not ((isinstance(y, FNot) and y.sub == x) or
+                    (isinstance(x, FNot) and x.sub == y)):
+                raise FmlError(
+                    "absurd 的两个参数必须互为否定：A 和 ~A，实际是 %s 和 %s"
+                    % (render(x), render(y)), line, col)
+            return FFalse()
+
+        if k == "efq":
+            # 爆炸律：false -> A，A 任意公式
+            if len(act.args) != 1:
+                raise FmlError("efq 需要一个参数：efq[公式]", line, col)
+            a = self.eval_formula_arg(act.args[0], scope, line, col)
+            return FImp(FFalse(), a)
+
+        if k == "lem":
+            # 排中律：A | ~A
+            if len(act.args) != 1:
+                raise FmlError("lem 需要一个参数：lem[公式]", line, col)
+            a = self.eval_formula_arg(act.args[0], scope, line, col)
+            return FOr(a, FNot(a))
+
+        if k == "dni":
+            # 双重否定引入：A  ⇒  ~~A
+            if len(act.args) != 1:
+                raise FmlError("dni 需要一个参数：dni[步骤]", line, col)
+            f = self.eval_arg(act.args[0], scope, line, col)
+            return FNot(FNot(f))
+
+        if k == "dne":
+            # 双重否定消去：~~A  ⇒  A
+            if len(act.args) != 1:
+                raise FmlError("dne 需要一个参数：dne[步骤]", line, col)
+            f = self.eval_arg(act.args[0], scope, line, col)
+            if not (isinstance(f, FNot) and isinstance(f.sub, FNot)):
+                raise FmlError(
+                    "dne 的参数最外层必须是 ~~A，实际是 %s" % render(f), line, col)
+            return f.sub.sub
+
         if k == "rename":
             if len(act.args) != 3:
                 raise FmlError("rename 需要三个参数：rename[命题, x, y]", line, col)
@@ -1336,6 +1447,8 @@ class Checker:
             y = self.arg_name(act.args[2], line, col, "rename 的新变量名")
             if x == y:
                 raise FmlError("rename 的新旧名字相同，等于没改", line, col)
+            if y == "false":
+                raise FmlError("rename 的新名字 false 是保留字，换一个", line, col)
             prog = self.prog
             if (y in prog.funcs or y in prog.preds or y in prog.props):
                 raise FmlError(
@@ -1474,7 +1587,8 @@ class Checker:
 
         shadowing_goal = var in self.goal_vars
         if not shadowing_goal and (
-                var in scope.var_names() or var in prog.funcs
+                var == "false"
+                or var in scope.var_names() or var in prog.funcs
                 or var in prog.preds or var in prog.props
                 or var in scope.local_names()):
             raise FmlError("归纳变量 %s 不是新名字" % var, line, col)

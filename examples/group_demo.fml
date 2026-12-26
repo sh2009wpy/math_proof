@@ -1,0 +1,67 @@
+// 群论小演示：单位元唯一、左消去律、右消去律
+// 群公理：乘法结合律、左右单位元、左右逆元（单排序，所有项都视为群元素）。
+// 嵌套只用来合并琐碎步骤（如 sym 配对），主要变换一步一行、保留注释。
+
+func mul: 2;
+func e: 0;
+func inv: 1;
+
+prop assoc any x { any y { any z { mul(mul(x, y), z) = mul(x, mul(y, z)) } } };
+prop left_id any x { mul(e, x) = x };
+prop right_id any x { mul(x, e) = x };
+prop left_inv any x { mul(inv(x), x) = e };
+prop right_inv any x { mul(x, inv(x)) = e };
+
+axiom: assoc, left_id, right_id, left_inv, right_inv;
+
+// ---------- 例 1：单位元唯一 ----------
+// 若 a * x = x，则 a = e：
+// a = a * e = a * (x * inv(x)) = (a * x) * inv(x) = x * inv(x) = e。
+prop id_unique any a { any x { mul(a, x) = x -> a = e } };
+
+proof id_unique {
+    h: assume mul(a, x) = x {
+        t1: rw[sym[right_inv[x: x]], sym[right_id[x: a]]];  // a = mul(a, mul(x, inv(x)))
+        t2: rw[sym[assoc[x: a][y: x][z: inv(x)]], t1];      // a = mul(mul(a, x), inv(x))
+        t3: rw[h, t2];                                      // a = mul(x, inv(x))
+        t4: rw[right_inv[x: x], t3];                        // a = e
+    };
+    qed h.t4;
+};
+
+// ---------- 例 2：左消去律 ----------
+// 若 a * x = a * y，则 x = y：
+// x = e * x = (inv(a) * a) * x = inv(a) * (a * x) = inv(a) * (a * y)
+//   = (inv(a) * a) * y = e * y = y。
+prop cancel_left any a { any x { any y { mul(a, x) = mul(a, y) -> x = y } } };
+
+proof cancel_left {
+    h: assume mul(a, x) = mul(a, y) {
+        t1: rw[sym[left_inv[x: a]], sym[left_id[x: x]]];    // x = mul(mul(inv(a), a), x)
+        t2: rw[assoc[x: inv(a)][y: a][z: x], t1];           // x = mul(inv(a), mul(a, x))
+        t3: rw[h, t2];                                      // x = mul(inv(a), mul(a, y))
+        t4: rw[sym[assoc[x: inv(a)][y: a][z: y]], t3];      // x = mul(mul(inv(a), a), y)
+        t5: rw[left_inv[x: a], t4];                         // x = mul(e, y)
+        t6: rw[left_id[x: y], t5];                          // x = y
+    };
+    qed h.t6;
+};
+
+// ---------- 例 3：右消去律 ----------
+// 若 u * a = v * a，则 u = v：
+// u = u * e = u * (a * inv(a)) = (u * a) * inv(a) = (v * a) * inv(a)
+//   = v * (a * inv(a)) = v * e = v。
+// （变量用 u、v，避开 assoc 里的量词名 x、y、z，实例化时不会撞上捕获检查。）
+prop cancel_right any u { any v { any a { mul(u, a) = mul(v, a) -> u = v } } };
+
+proof cancel_right {
+    h: assume mul(u, a) = mul(v, a) {
+        t1: rw[sym[right_inv[x: a]], sym[right_id[x: u]]];  // u = mul(u, mul(a, inv(a)))
+        t2: rw[sym[assoc[x: u][y: a][z: inv(a)]], t1];      // u = mul(mul(u, a), inv(a))
+        t3: rw[h, t2];                                      // u = mul(mul(v, a), inv(a))
+        t4: rw[assoc[x: v][y: a][z: inv(a)], t3];           // u = mul(v, mul(a, inv(a)))
+        t5: rw[right_inv[x: a], t4];                        // u = mul(v, e)
+        t6: rw[right_id[x: v], t5];                         // u = v
+    };
+    qed h.t6;
+};

@@ -27,6 +27,7 @@ EXAMPLE_FILES = {
     "加法消去律（∀ 前置 + succ 单射）": "add_cancel.fml",
     "或的引入与消去（or_demo）": "or_demo.fml",
     "否定与经典逻辑（neg_demo）": "neg_demo.fml",
+    "群论：单位元唯一与消去律（group_demo）": "group_demo.fml",
 }
 
 def case(name, src, ok, fragment=""):
@@ -37,6 +38,7 @@ CASES = [
     ("加法交换律（三层归纳 + 两条引理）", None, True, ""),
     ("或的引入与消去（or_demo）", None, True, ""),
     ("否定与经典逻辑（neg_demo）", None, True, ""),
+    ("群论：单位元唯一与消去律（group_demo）", None, True, ""),
 
     # ---------------- 声明与名字 ----------------
     case("报错：未声明的名字", """

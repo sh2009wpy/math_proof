@@ -1,0 +1,26 @@
+// 自然数标准库：声明、定义与公理
+// 用法：#include "../../std/nat.fml"（相对路径按当前文件所在目录解析）
+
+// ---------- 声明 ----------
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+// ---------- 定义（保守扩张，非递归） ----------
+def one = succ(zero);
+def two = succ(one);
+
+// ---------- 公理 ----------
+// 零是自然数
+prop zero_is_nat belong(zero, Nat);
+// 后继封闭
+prop succ_closes_nat any x { belong(x, Nat) -> belong(succ(x), Nat) };
+// 加法左边是 zero / succ 时的展开规则
+prop add_zero_left any y { add(zero, y) = y };
+prop add_succ_left any a { any b { add(succ(a), b) = succ(add(a, b)) } };
+// 后继单射
+prop succ_injective any a { any b { succ(a) = succ(b) -> a = b } };
+
+axiom: zero_is_nat, succ_closes_nat, add_zero_left, add_succ_left, succ_injective;

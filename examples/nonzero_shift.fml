@@ -1,0 +1,56 @@
+// 非零自然数加在右边会改变原数：
+//   ∀x y. y∈Nat -> x ≠ zero -> y + x ≠ y
+// 对 y 归纳；基础用 add_zero_left，归纳步用 add_succ_left、succ 单射和归纳假设。
+// 两处否定都是主动构造的：先假设等式成立推出 false，再用 not_intro 收成否定。
+
+func Nat: 0;
+func zero: 0;
+func succ: 1;
+func add: 2;
+pred belong: 2;
+
+prop add_zero_left any y { add(zero, y) = y };
+prop add_succ_left any a { any b { add(succ(a), b) = succ(add(a, b)) } };
+prop succ_injective any a { any b { succ(a) = succ(b) -> a = b } };
+
+axiom: add_zero_left, add_succ_left, succ_injective;
+
+prop nonzero_shift
+    any x { any y {
+        belong(y, Nat) -> ~(x = zero) -> ~(add(y, x) = y)
+    } };
+
+proof nonzero_shift {
+    by_y: ind[y] {
+        // ---------- base：y = zero ----------
+        // 要证 belong(zero,Nat) -> ~(x=zero) -> ~(add(zero,x)=zero)
+        zero_hyp: assume belong(zero, Nat) {
+            nx_hyp: assume ~(x = zero) {
+                eq_hyp: assume add(zero, x) = zero {
+                    x_zero: rw[add_zero_left[y: x], eq_hyp];   // x = zero
+                    f: absurd[x_zero, nx_hyp];                 // false
+                };
+                n: not_intro[eq_hyp.f];                        // ~(add(zero,x)=zero)
+            };
+        };
+        base: zero_hyp.nx_hyp.n;
+
+        // ---------- step：y -> succ(y) ----------
+        // 假设 belong(y,Nat) & (~(x=zero) -> ~(add(y,x)=y))，
+        // 要证 ~(x=zero) -> ~(add(succ(y),x)=succ(y))
+        step_hyp: assume belong(y, Nat) & (~(x = zero) -> ~(add(y, x) = y)) {
+            nx_hyp: assume ~(x = zero) {
+                ih: apply[right[step_hyp], nx_hyp];             // ~(add(y,x)=y)
+                eq_hyp: assume add(succ(y), x) = succ(y) {
+                    unfold: add_succ_left[a: y][b: x];         // add(succ(y),x) = succ(add(y,x))
+                    same: rw[unfold, eq_hyp];                  // succ(add(y,x)) = succ(y)
+                    inject: apply[succ_injective[a: add(y, x)][b: y], same]; // add(y,x)=y
+                    f: absurd[inject, ih];                     // false
+                };
+                n: not_intro[eq_hyp.f];                        // ~(add(succ(y),x)=succ(y))
+            };
+        };
+        step: step_hyp.nx_hyp.n;
+    };
+    qed by_y;
+};

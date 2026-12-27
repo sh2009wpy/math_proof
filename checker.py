@@ -14,10 +14,12 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
+from preprocess import expand_includes
 from parser import (
     FmlError, PUNCTS, Tok, lex,
     Term, FAtom, FEq, FNot, FFalse, FAnd, FOr, FImp, FAny,
@@ -31,7 +33,7 @@ from parser import (
 )
 
 #: 检查器自身的版本（语义化版本号，见 CHANGELOG.md）
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 #: 实现的 FML 语言规范版本（见 FML_GRAMMAR.md）
 __language_version__ = "1.0"
@@ -1011,6 +1013,11 @@ class Checker:
 
 def check_source(src, filename="<字符串>"):
     try:
+        # 先由 preprocess.py 展开 #include（相对路径按当前文件所在目录解析），
+        # 再把展开后的源码交给原来的词法/语法/检查流程。
+        base_dir = (None if filename == "<字符串>"
+                    else os.path.dirname(os.path.abspath(filename)))
+        src = expand_includes(src, base_dir=base_dir, filename=filename)
         decls = Parser(lex(src)).parse_file()
         ck = Checker()
         for d in decls:

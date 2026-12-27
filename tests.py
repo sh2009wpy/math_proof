@@ -7,11 +7,13 @@
 
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from checker import check_source, FmlError  # noqa: E402
+from preprocess import expand_file  # noqa: E402
 
 NAT = """
 func Nat: 0;
@@ -19,6 +21,94 @@ func zero: 0;
 func succ: 1;
 pred belong: 2;
 """
+
+#: #include 测试用的临时目录与夹具文件
+INC_DIR = tempfile.mkdtemp(prefix="fml_include_")
+
+
+def inc_write(name, text):
+    path = os.path.join(INC_DIR, name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+inc_write("leaf.fml", """
+pred P: 0;
+prop hP P;
+axiom: hP;
+""")
+inc_write("mid.fml", """
+#include "leaf.fml"
+prop g1 P;
+proof g1 { a: hP; qed a; };
+""")
+INC_NESTED = inc_write("main_nested.fml", """
+#include "mid.fml"
+prop g2 P;
+proof g2 { b: hP; qed b; };
+""")
+inc_write("step_snippet.fml", "    a: hP;\n")
+INC_IN_PROOF = inc_write("main_in_proof.fml", """
+#include "leaf.fml"
+prop g3 P;
+proof g3 {
+#include "step_snippet.fml"
+    qed a;
+};
+""")
+INC_TRAILING_COMMENT = inc_write("main_comment.fml", """
+#include "leaf.fml"   // 行尾注释
+prop g4 P;
+proof g4 { c: hP; qed c; };
+""")
+inc_write("cyc_b.fml", '#include "cyc_a.fml"\n')
+INC_CYCLE = inc_write("cyc_a.fml", '#include "cyc_b.fml"\n')
+INC_SELF = inc_write("self.fml", '#include "self.fml"\n')
+INC_MISSING = inc_write("missing.fml", '#include "no_such_file.fml"\n')
+INC_BAD_FORMAT = inc_write("bad_format.fml", "#include leaf.fml\n")
+STD_NAT = os.path.join(HERE, "std", "nat.fml")
+
+
+def inc_case(name, path, ok, fragment=""):
+    with open(path, "r", encoding="utf-8") as fh:
+        return case(name, fh.read(), ok, fragment, path)
+
+
+#: 被 include 文件中的 proof 转成 axiom 并删除的夹具
+inc_write("proof_lib.fml", """
+pred P: 0;
+prop g P;
+proof g {
+    bad: P;
+    qed bad;
+};
+""")
+INC_PROOF_LIB = inc_write("main_uses_proof_lib.fml", """
+#include "proof_lib.fml"
+prop goal P;
+proof goal { a: g; qed a; };
+""")
+INC_OWN_BAD_PROOF = inc_write("main_own_bad_proof.fml", """
+#include "proof_lib.fml"
+prop goal P;
+proof goal { qed goal; };
+""")
+inc_write("proof_lib_nested.fml", """
+pred P: 0;
+prop imp P -> P;
+proof imp {
+    h: assume P {
+        a: h;
+    };
+    qed h.a;
+};
+""")
+INC_PROOF_NESTED = inc_write("main_proof_nested.fml", """
+#include "proof_lib_nested.fml"
+prop imp2 P -> P;
+proof imp2 { a: imp; qed a; };
+""")
 
 #: 这些用例直接跑 examples/ 下的文件；src 写 None 时按名字查这张表。
 EXAMPLE_FILES = {
@@ -28,10 +118,12 @@ EXAMPLE_FILES = {
     "或的引入与消去（or_demo）": "or_demo.fml",
     "否定与经典逻辑（neg_demo）": "neg_demo.fml",
     "群论：单位元唯一与消去律（group_demo）": "group_demo.fml",
+    "非零自然数加在右边会改变原数（nonzero_shift）": "nonzero_shift.fml",
+    "#include 引入标准库（自然数）": os.path.join("include_demo", "main.fml"),
 }
 
-def case(name, src, ok, fragment=""):
-    return (name, src, ok, fragment)
+def case(name, src, ok, fragment="", path=None):
+    return (name, src, ok, fragment, path)
 
 CASES = [
     # ---------------- 示例文件（整体回归） ----------------
@@ -39,6 +131,35 @@ CASES = [
     ("或的引入与消去（or_demo）", None, True, ""),
     ("否定与经典逻辑（neg_demo）", None, True, ""),
     ("群论：单位元唯一与消去律（group_demo）", None, True, ""),
+    ("非零自然数加在右边会改变原数（nonzero_shift）", None, True, ""),
+    ("#include 引入标准库（自然数）", None, True, ""),
+
+    # ---------------- #include 预处理 ----------------
+    inc_case("标准库 std/nat.fml 自身可通过检查", STD_NAT, True),
+    inc_case("#include：被 include 文件的 proof 转公理并删除（不校验原 proof）",
+             INC_PROOF_LIB, True),
+    inc_case("#include：带嵌套 assume 块的 proof 也能完整删除",
+             INC_PROOF_NESTED, True),
+    case("#include：preprocess 展开结果已删 proof 并补 axiom",
+         expand_file(INC_PROOF_LIB)
+         + "\nprop check_ax P;\nproof check_ax { z: g; qed z; };\n",
+         True, ""),
+    inc_case("#include：报错：主文件自己的 proof 仍照常检查",
+             INC_OWN_BAD_PROOF, False, "只是 prop 声明"),
+    inc_case("#include：嵌套展开且相对路径按所在文件解析", INC_NESTED, True),
+    inc_case("#include：展开位置在 proof 体内（代码放到指令处）",
+             INC_IN_PROOF, True),
+    inc_case("#include：指令行可带 // 注释", INC_TRAILING_COMMENT, True),
+    case("#include：preprocess 单独展开后的源码不含指令且可通过检查",
+         expand_file(INC_NESTED), True, ""),
+    inc_case("#include：报错：循环 include（a -> b -> a）", INC_CYCLE, False,
+             "循环 include"),
+    inc_case("#include：报错：文件 include 自己", INC_SELF, False,
+             "循环 include"),
+    inc_case("#include：报错：被 include 的文件不存在", INC_MISSING, False,
+             "找不到被 include 的文件"),
+    inc_case("#include：报错：指令格式不对", INC_BAD_FORMAT, False,
+             "include 指令格式不对"),
 
     # ---------------- 声明与名字 ----------------
     case("报错：未声明的名字", """
@@ -962,9 +1083,9 @@ proof g {
 
 ]
 
-def run(src):
+def run(src, filename="<字符串>"):
     try:
-        check_source(src)
+        check_source(src, filename)
         return True, ""
     except FmlError as e:
         return False, str(e)
@@ -982,7 +1103,9 @@ def main():
     passed = 0
     failed = []
 
-    for name, src, ok, fragment in CASES:
+    for item in CASES:
+        name, src, ok, fragment = item[:4]
+        path = item[4] if len(item) > 4 else None
         if src is None:
             # 整份 examples 文件：按名字查表，不做子串猜测
             if name not in EXAMPLE_FILES:
@@ -991,7 +1114,7 @@ def main():
             with open(path, "r", encoding="utf-8") as fh:
                 src = fh.read()
 
-        got_ok, msg = run(src)
+        got_ok, msg = run(src, path or "<字符串>")
         if got_ok == ok and (ok or fragment in msg):
             passed += 1
         else:

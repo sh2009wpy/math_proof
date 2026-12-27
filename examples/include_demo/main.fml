@@ -1,0 +1,16 @@
+// #include 演示：直接引入标准库 std/nat.fml（相对路径按本文件所在目录解析）。
+#include "../../std/nat.fml"
+
+prop one_nat belong(one, Nat);
+prop zero_add_one add(zero, one) = one;
+
+proof one_nat {
+    a: succ_closes_nat[x: zero];
+    b: apply[a, zero_is_nat];
+    qed b;
+};
+
+proof zero_add_one {
+    c: add_zero_left[y: one];
+    qed c;
+};

@@ -1,18 +1,18 @@
 # FML 证明检查器
 
-![Version](https://img.shields.io/badge/version-0.2.1-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-blue)
 ![Python](https://img.shields.io/badge/python-3.7%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-![Tests](https://img.shields.io/badge/tests-93%20passed-success)
+![Tests](https://img.shields.io/badge/tests-108%20passed-success)
 
 一个**从零手写、能读懂每一行**的一阶逻辑证明检查器：把证明写成 `.fml` 文件，一条命令检查它对不对。
 
-> 检查器 **v0.2.1** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
+> 检查器 **v0.3.0** ｜ 实现的 FML 语言规范 **v1.0** ｜ 更新记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
-- 两个文件：`checker.py`（检查器，1000 余行）+ `parser.py`（词法、AST 与语法分析，900 余行），**只用标准库**，不需要 pip install 任何东西
+- 三个文件：`checker.py`（检查器，1000 余行）+ `parser.py`（词法、AST 与语法分析，900 余行）+ `preprocess.py`（`#include` 预处理，100 余行），**只用标准库**，不需要 pip install 任何东西
 - 一条动作 = 一条公式，不玩任何「黑盒自动化」；错了就告诉你**第几行第几列**、期望什么、你给了什么
 - 语言规范在 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)（v1.0，含完整例子与规则说明）
-- 自带 93 条自测，**每条只管一件事**；`examples/` 里有从文档 §6 的归纳例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
+- 自带 108 条自测，**每条只管一件事**；`examples/` 里有从文档 §6 的归纳例子到**加法交换律**、**加法消去律**的完整证明，以及**或的引入与消去**的小例子
 
 ```console
 $ python checker.py examples/comm_add.fml
@@ -48,8 +48,10 @@ python checker.py examples/add_cancel.fml        # 加法消去律（需要 succ
 python checker.py examples/or_demo.fml           # 或的引入与消去（两个小例子）
 python checker.py examples/neg_demo.fml          # 否定与经典逻辑（矛盾律、逆否、德摩根）
 python checker.py examples/group_demo.fml        # 群论：单位元唯一与左右消去律
-python checker.py --version                      # fml-checker 0.2.1（FML 语言规范 v1.0）
-python tests.py                                  # 全部自测（93 条）
+python checker.py examples/nonzero_shift.fml     # 归纳 + 否定：非零自然数加在右边会改变原数
+python checker.py examples/include_demo/main.fml  # #include 两层嵌套引入
+python checker.py --version                      # fml-checker 0.3.0（FML 语言规范 v1.0）
+python tests.py                                  # 全部自测（108 条）
 ```
 
 要求 Python 3.7+（用到 `dataclasses`，所以不低于 3.7；开发与测试环境是 3.13），无第三方依赖。
@@ -184,6 +186,22 @@ def Alias(x) <=> belong(x, Nat);   // 带参数谓词定义
 - `def` 可写在顶层，也可写在 `proof` 体或 `assume` / `ind` / `cases` 块内作局部定义（出块失效）。
 - 定义名不能进 `axiom:`，也不能当 `proof` 的目标。
 
+## 文件引入 `#include`
+
+用一行 `#include "文件.fml"` 把另一个文件的代码放到当前位置，由独立的 `preprocess.py` 负责展开：
+
+```fml
+#include "axioms.fml"
+```
+
+- 相对路径按**当前文件所在目录**解析，也支持绝对路径；被引入文件里还可以继续 `#include`（支持嵌套）。
+- 被 include 文件里的 `proof` 声明会被删掉，其目标命题自动加入 `axiom:`，主文件可直接当公理使用；**这一步不校验被删掉的 proof**，顶层主文件自己的 proof 仍照常检查。
+- 展开后的源码再交给原来的检查流程，其余检查规则不变。
+- 循环 include（包括文件引入自己）会报错并给出引用链；文件不存在、非 UTF-8、指令格式不对都有明确报错。
+- 想先看展开结果，可单独运行：`python preprocess.py examples/include_demo/main.fml`。
+
+标准库目录 `std/` 存放可复用的标准文件：`std/nat.fml` 给出自然数的声明（`Nat` / `zero` / `succ` / `add` / `belong`）、定义（`one`、`two`）和公理（`zero_is_nat`、`succ_closes_nat`、`add_zero_left`、`add_succ_left`、`succ_injective`），在证明开头写 `#include "../../std/nat.fml"` 即可引入。
+
 ## 报错长什么样
 
 错误一律带位置和「期望 / 实际」，方便直接定位：
@@ -223,10 +241,11 @@ def Alias(x) <=> belong(x, Nat);   // 带参数谓词定义
 
 ```
 parser.py                   # 前端：词法 → 语法 → AST（项/公式、声明、动作）
+preprocess.py               # 预处理器：展开 #include（可单独运行查看展开结果）
 checker.py                  # 检查器：名字检查 → 作用域 → 动作求值 → qed 比对 + 命令行入口
 FML_GRAMMAR.md              # 语言规范 v1.0（规则、边界、完整例子、待定项）
-CHANGELOG.md                # 更新记录（检查器版本 0.2.1）
-tests.py                    # 93 条自测，按功能分组，含各种应当报错的用例
+CHANGELOG.md                # 更新记录（检查器版本 0.3.0）
+tests.py                    # 108 条自测，按功能分组，含各种应当报错的用例
 examples/
   doc_section6.fml           # 文档 §6 的归纳例子
   comm_add.fml               # 加法交换律
@@ -234,6 +253,10 @@ examples/
   or_demo.fml                # 或的引入（or）与消去（cases）
   neg_demo.fml               # 否定与经典逻辑：矛盾律、逆否、爆炸、DNE、德摩根律
   group_demo.fml             # 群论：单位元唯一与左右消去律
+  nonzero_shift.fml          # 归纳 + 否定：非零自然数加在右边会改变原数
+  include_demo/main.fml      # #include 演示：引入 std/nat.fml 标准库
+std/
+  nat.fml                    # 自然数标准库：声明、定义 one/two、五条公理
 ```
 
 `parser.py` + `checker.py` 内部：
@@ -251,10 +274,10 @@ examples/
 
 ```console
 $ python tests.py
-通过 93 / 93
+通过 108 / 108
 ```
 
-93 条用例按功能分成 14 组，每条只验证一件独立的事：示例文件整体回归；声明与名字；
+108 条用例按功能分成 15 组，每条只验证一件独立的事：示例文件整体回归；`#include` 预处理（标准库、嵌套、proof 体内展开、被 include 文件的 proof 转公理并删除、循环引用、缺失文件、格式错误）；声明与名字；
 未证的 prop 不能当已证事实（直接引用、用于 `and`、用于 `qed`、用作 `cases` 前提）；
 量词不得遮蔽外层变量（含 `rw` 不捕获）；
 量词实例化（含两种变量捕获）；`apply`；`rw` / `sym` / `refl`；合取；`assume` 与 `h.a`；
@@ -267,12 +290,13 @@ $ python tests.py
 
 | | 版本 | 说明 |
 |---|---|---|
-| 检查器 | **v0.2.1** | 修健全性漏洞：未证的 prop 不能当已证事实、禁止量词遮蔽外层变量、`rw` 补捕获检查；自测 48 条 |
+| 检查器 | **v0.3.0** | 否定与经典逻辑规则、`def` 定义、`#include` 预处理与标准库 `std/nat.fml`；自测 108 条 |
+| 检查器（旧） | v0.2.1 | 修健全性漏洞：未证的 prop 不能当已证事实、禁止量词遮蔽外层变量、`rw` 补捕获检查；自测 48 条 |
 | 检查器（旧） | v0.2.0 | 新增「或」的引入与消去；修掉关键字遮蔽与 GBK 崩溃；自测 40 条按功能分组 |
 | 检查器（旧） | v0.1.0 | 首个可用版本：等式与归纳都能查 |
 | FML 语言规范 | **v1.0** | 见 [`FML_GRAMMAR.md`](FML_GRAMMAR.md)，与检查器版本独立演进 |
 
-两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0`、`v0.2.1` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。
+两者的关系：`checker.py` 实现的是「语言规范 v1.0 的一个构造性片段」；检查器自己的版本号（语义化版本）记在 [`CHANGELOG.md`](CHANGELOG.md)，带 `v0.1.0`、`v0.2.1`、`v0.3.0` 的 tag 见 [Releases](https://github.com/sh2009wpy/math_proof/releases)。
 
 ## 许可
 

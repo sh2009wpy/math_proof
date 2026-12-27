@@ -3,9 +3,18 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.补丁`。
 检查器的版本号与 **FML 语言规范**的版本号是两回事——规范目前是 v1.0（见 `FML_GRAMMAR.md`）。
 
-## 未发布
+## v0.3.0 — 2026-12-27
 
-新增否定与经典逻辑规则、定义机制 `def`，并加示例 `examples/neg_demo.fml`、`examples/group_demo.fml`。自测从 48 条增加到 93 条。
+新增否定与经典逻辑规则、定义机制 `def`、`#include` 文件引入，并加示例 `examples/neg_demo.fml`、`examples/group_demo.fml`、`examples/nonzero_shift.fml`、`examples/include_demo/`。自测从 48 条增加到 108 条。
+
+### 新增：`#include` 文件引入（独立预处理器 `preprocess.py`）
+
+- 新增 `preprocess.py`：把源码里的 `#include "文件.fml"` 就地替换为对应文件的文本（支持相对/绝对路径、嵌套 include、行尾 `//` 注释）。
+- 相对路径按「当前文件所在目录」解析；循环 include（含自引用）报「循环 include」并给出引用链；文件不存在、非 UTF-8、指令格式错误都有明确报错。
+- `checker.py` 的 `check_source` 在词法/语法分析前调用预处理器，之后的检查流程与原来完全一致；也可单独运行 `python preprocess.py <文件.fml>` 查看展开后的源码。
+- 被 include 的文件里的顶层 `proof 名字 { … };` 会在展开时整块删除，并把对应命题追加进 `axiom:`；**按用户选择不做校验**，顶层主文件自己的 proof 仍照常检查。支持嵌套 include 逐层转换，也能正确跳过 proof 体内嵌套的花括号。
+- 新增标准库目录 `std/`：`std/nat.fml` 提供自然数的声明（`Nat` / `zero` / `succ` / `add` / `belong`）、非递归定义（`one`、`two`）与五条公理（`zero_is_nat`、`succ_closes_nat`、`add_zero_left`、`add_succ_left`、`succ_injective`）。
+- 示例 `examples/include_demo/main.fml` 通过 `#include "../../std/nat.fml"` 引入标准库并证明 `belong(one, Nat)` 等结论；自测新增 14 条（标准库自身检查 + #include 正例 + proof 转公理/删除用例 + 报错用例 + 示例文件回归）。
 
 ### 新增：内置常量 `false` 与六条动作
 

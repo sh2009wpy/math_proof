@@ -159,6 +159,12 @@ class FAny:
     body: object
 
 
+@dataclass(frozen=True)
+class FSome:
+    var: str
+    body: object
+
+
 def render_term(t):
     if not t.args:
         return t.name
@@ -192,6 +198,9 @@ def render(f, min_prec=0):
     elif isinstance(f, FAny):
         s = "any %s { %s }" % (f.var, render(f.body))
         p = 0
+    elif isinstance(f, FSome):
+        s = "exists %s { %s }" % (f.var, render(f.body))
+        p = 0
     else:
         s = "<?>"
         p = 5
@@ -201,9 +210,9 @@ def render(f, min_prec=0):
 
 
 def quantifier_vars(f, acc=None):
-    """公式里所有 any 绑定的变量名。"""
+    """公式里所有量词（any / exists）绑定的变量名。"""
     acc = set() if acc is None else acc
-    if isinstance(f, FAny):
+    if isinstance(f, (FAny, FSome)):
         acc.add(f.var)
         quantifier_vars(f.body, acc)
     elif isinstance(f, FNot):
@@ -257,14 +266,15 @@ def subst_formula_map(f, mapping, line=None, col=None):
     if isinstance(f, FImp):
         return FImp(subst_formula_map(f.a, mapping, line, col),
                     subst_formula_map(f.b, mapping, line, col))
-    if isinstance(f, FAny):
+    if isinstance(f, (FAny, FSome)):
+        kw = "any" if isinstance(f, FAny) else "exists"
         for repl in mapping.values():
             if f.var in free_vars_term(repl):
                 raise FmlError(
-                    "变量捕获：代入项里的 %s 会被 any %s 捕获；"
+                    "变量捕获：代入项里的 %s 会被 %s %s 捕获；"
                     "请改定义里的量词名，或先用 rename 把名字错开"
-                    % (f.var, f.var), line, col)
-        return FAny(f.var, subst_formula_map(f.body, mapping, line, col))
+                    % (f.var, kw, f.var), line, col)
+        return type(f)(f.var, subst_formula_map(f.body, mapping, line, col))
     raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
 
 
@@ -284,15 +294,38 @@ def subst(f, var, repl, line=None, col=None):
         return FOr(subst(f.a, var, repl, line, col), subst(f.b, var, repl, line, col))
     if isinstance(f, FImp):
         return FImp(subst(f.a, var, repl, line, col), subst(f.b, var, repl, line, col))
-    if isinstance(f, FAny):
+    if isinstance(f, (FAny, FSome)):
         if f.var == var:
             return f          # 该绑定遮蔽了外层同名变量
         if f.var in free_vars_term(repl):
+            kw = "any" if isinstance(f, FAny) else "exists"
             raise FmlError(
-                "变量捕获：代入项里的 %s 会被 any %s 捕获；"
-                "请先用 rename 把名字错开" % (f.var, f.var), line, col)
-        return FAny(f.var, subst(f.body, var, repl, line, col))
+                "变量捕获：代入项里的 %s 会被 %s %s 捕获；"
+                "请先用 rename 把名字错开" % (f.var, kw, f.var), line, col)
+        return type(f)(f.var, subst(f.body, var, repl, line, col))
     raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
+
+
+def free_vars_formula(f, acc=None):
+    """公式里自由出现的项名（常量 / 自由变量）。"""
+    acc = set() if acc is None else acc
+    if isinstance(f, FAtom):
+        for t in f.args:
+            free_vars_term(t, acc)
+    elif isinstance(f, FEq):
+        free_vars_term(f.lhs, acc)
+        free_vars_term(f.rhs, acc)
+    elif isinstance(f, FNot):
+        free_vars_formula(f.sub, acc)
+    elif isinstance(f, (FAnd, FOr, FImp)):
+        free_vars_formula(f.a, acc)
+        free_vars_formula(f.b, acc)
+    elif isinstance(f, (FAny, FSome)):
+        inner = set()
+        free_vars_formula(f.body, inner)
+        inner.discard(f.var)
+        acc |= inner
+    return acc
 
 
 def names_in_formula(f, acc=None):
@@ -313,30 +346,30 @@ def names_in_formula(f, acc=None):
     elif isinstance(f, (FAnd, FOr, FImp)):
         names_in_formula(f.a, acc)
         names_in_formula(f.b, acc)
-    elif isinstance(f, FAny):
+    elif isinstance(f, (FAny, FSome)):
         acc.add(f.var)
         names_in_formula(f.body, acc)
     return acc
 
 
 def rename_bound_variable(f, old, new, line, col):
-    """把公式里**第一处** `any old` 的绑定变量改名为 `new`。
+    """把公式里**第一处** `any old` / `exists old` 的绑定变量改名为 `new`。
 
     返回 (新公式, 是否找到)。找到的位置按「从外到内、从左到右」算，
-    遇到 `any old` 就是它（内层同名的会被外层遮蔽，不去动）。
+    遇到 `any old` / `exists old` 就是它（内层同名的会被外层遮蔽，不去动）。
     """
-    if isinstance(f, FAny):
+    if isinstance(f, (FAny, FSome)):
         if f.var == old:
             if new in names_in_formula(f.body):
                 raise FmlError(
                     "改名会撞车：%s 已经出现在 %s 里面，"
                     "换过去要么捕获变量、要么和里面那层重名；请另挑一个名字"
                     % (new, render(f)), line, col)
-            return FAny(new, subst(f.body, old, Term(new), line, col)), True
+            return type(f)(new, subst(f.body, old, Term(new), line, col)), True
         body, found = rename_bound_variable(f.body, old, new, line, col)
         if not found:
             return f, False
-        return FAny(f.var, body), True
+        return type(f)(f.var, body), True
     if isinstance(f, FNot):
         sub, found = rename_bound_variable(f.sub, old, new, line, col)
         if not found:
@@ -442,8 +475,12 @@ class Action:
     var: Optional[str] = None
     #: cases 用：[(label, 假设名, 分支步骤)]，顺序固定为 左(A) / 右(B)
     branches: Optional[list] = None
-    #: cases 要证的目标（写在步骤名后面：`c: R cases[h] { … };`）
+    #: cases / ex_elim 要证的目标（写在步骤名后面：`c: R cases[h] { … };`）
     goal: object = None
+    #: ex_intro 的见证项（`ex_intro[x: 项, 步骤]`）
+    witness: object = None
+    #: ex_elim 块内的假设名（`y: hy { … }` 里的 hy）
+    assume_name: Optional[str] = None
 
 
 @dataclass
@@ -460,19 +497,21 @@ class Step:
 
 KEYWORD_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right",
                    "and", "or", "absurd", "not_intro", "efq", "lem",
-                   "dni", "dne"}
+                   "dni", "dne", "ex_intro"}
 #: 带 `{ ... }` 分支体的动作（分情况讨论）。
 BRANCH_ACTIONS = {"cases"}
-ALL_ACTIONS = KEYWORD_ACTIONS | BRANCH_ACTIONS | {"assume", "ind", "qed"}
+ALL_ACTIONS = (KEYWORD_ACTIONS | BRANCH_ACTIONS
+               | {"assume", "ind", "qed", "ex_elim"})
 
 #: 出现在动作参数位置时，说明这是一条内联公式而不是名字或项。
 #: 「或」的另一边是随便哪个公式，写不出名字来，只能直接把它写进参数。
-FORMULA_KEYWORDS = {"any", "false"}
+FORMULA_KEYWORDS = {"any", "exists", "false"}
 
 #: 只用「名字 + [ ... ]」的简写动作。其余动作（or、assume、ind…）关键字后面
 #: 直接跟参数字面量或 `{`，不靠 [` 和名字区分。
 BRACKET_ACTIONS = {"rename", "apply", "rw", "sym", "refl", "left", "right", "and",
-                   "absurd", "not_intro", "efq", "lem", "dni", "dne"}
+                   "absurd", "not_intro", "efq", "lem", "dni", "dne",
+                   "ex_intro"}
 
 
 def is_keyword_action(t, next_tok):
@@ -485,7 +524,7 @@ def is_keyword_action(t, next_tok):
         return False
     if t.value in BRACKET_ACTIONS:
         return next_tok.kind == "punc" and next_tok.value == "["
-    if t.value in ("or", "assume", "ind", "cases"):
+    if t.value in ("or", "assume", "ind", "cases", "ex_elim"):
         return next_tok.kind == "punc" and next_tok.value in ("[", "{")
     return False
 
@@ -653,7 +692,7 @@ class Parser:
         return Step(name_tok.value, act, name_tok.line, name_tok.col)
 
     def parse_cases_with_goal(self):
-        """试读「目标公式 + cases」。不是这种写法就退回原位置，返回 (None, None)。"""
+        """试读「目标公式 + cases / ex_elim」。不是这种写法就退回原位置，返回 (None, None)。"""
         start = self.i
         try:
             formula = self.parse_formula()
@@ -661,7 +700,8 @@ class Parser:
             self.i = start
             return None, None
         t = self.peek()
-        if t.kind == "id" and t.value == "cases" and self.at("[", 1):
+        if (t.kind == "id" and t.value in ("cases", "ex_elim")
+                and self.at("[", 1)):
             act = self.parse_action()
             act.goal = formula
             return formula, act
@@ -718,6 +758,32 @@ class Parser:
         if kw == "qed":
             self.advance()
             return Action("qed", ref=self.parse_dotted())
+
+        if kw == "ex_intro" and self.at("[", 1):
+            self.advance()
+            self.expect("[")
+            var = self.expect_id().value
+            self.expect(":")
+            witness = self.parse_term()
+            self.expect(",")
+            arg = self.parse_element()
+            self.expect("]")
+            return Action("ex_intro", var=var, witness=witness, args=[arg])
+
+        if kw == "ex_elim" and self.at("[", 1):
+            self.advance()
+            self.expect("[")
+            ref = self.parse_dotted()
+            self.expect(",")
+            var = self.expect_id().value
+            self.expect(",")
+            hname = self.expect_id().value
+            self.expect("]")
+            self.expect("{")
+            body = self.parse_steps()
+            self.expect("}")
+            return Action("ex_elim", ref=ref, var=var,
+                          assume_name=hname, body=body)
 
         if kw in KEYWORD_ACTIONS and self.at("[", 1):
             self.advance()
@@ -884,6 +950,13 @@ class Parser:
             body = self.parse_formula()
             self.expect("}")
             return FAny(var, body)
+        if t.kind == "id" and t.value == "exists":
+            self.advance()
+            var = self.expect_id().value
+            self.expect("{")
+            body = self.parse_formula()
+            self.expect("}")
+            return FSome(var, body)
         if t.kind == "id" and t.value == "false":
             self.advance()
             return FFalse()

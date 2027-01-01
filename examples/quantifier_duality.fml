@@ -1,0 +1,34 @@
+// 量词对偶：any x { P(x) } 与 ~exists x { ~P(x) }
+// 方向一：any x { P(x) } -> ~exists x { ~P(x) }（直觉主义有效）
+// 方向二：反方向依赖经典逻辑，且当前语言没有独立的 any 引入动作，
+//         所以把结论写成外层 any x 的形式：any x { ~exists y { ~P(y) } -> P(x) }
+
+pred P: 1;
+
+prop forall_imp_not_exists (any x { P(x) }) -> ~exists x { ~P(x) };
+proof forall_imp_not_exists {
+    h: assume any x { P(x) } {
+        n: assume exists x { ~P(x) } {
+            c: false ex_elim[n, y, hy] {
+                py: h[x: y];
+                f: absurd[py, hy];
+                qed f;
+            };
+        };
+        ni: not_intro[n.c];
+    };
+    qed h.ni;
+};
+
+prop not_exists_imp_forall_any any x { ~exists y { ~P(y) } -> P(x) };
+proof not_exists_imp_forall_any {
+    h: assume ~exists y { ~P(y) } {
+        np: assume ~P(x) {
+            e: ex_intro[y: x, np];
+            f: absurd[e, h];
+        };
+        nn: not_intro[np.f];
+        px: dne[nn];
+    };
+    qed h.px;
+};

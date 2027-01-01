@@ -22,10 +22,10 @@ from typing import Optional
 from preprocess import expand_includes
 from parser import (
     FmlError, PUNCTS, Tok, lex,
-    Term, FAtom, FEq, FNot, FFalse, FAnd, FOr, FImp, FAny,
+    Term, FAtom, FEq, FNot, FFalse, FAnd, FOr, FImp, FAny, FSome,
     render_term, render, quantifier_vars, free_vars_term,
     subst_term, subst_term_map, subst_formula_map, subst,
-    names_in_formula, rename_bound_variable,
+    names_in_formula, free_vars_formula, rename_bound_variable,
     DFunc, DPred, DProp, DDef, DAxiom, DProof,
     ArgName, ArgTerm, ArgFormula, Action, Step,
     KEYWORD_ACTIONS, BRANCH_ACTIONS, ALL_ACTIONS, FORMULA_KEYWORDS,
@@ -33,7 +33,7 @@ from parser import (
 )
 
 #: 检查器自身的版本（语义化版本号，见 CHANGELOG.md）
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 #: 实现的 FML 语言规范版本（见 FML_GRAMMAR.md）
 __language_version__ = "1.0"
@@ -101,7 +101,7 @@ def check_formula(f, bound, prog, line, col):
     elif isinstance(f, (FAnd, FOr, FImp)):
         check_formula(f.a, bound, prog, line, col)
         check_formula(f.b, bound, prog, line, col)
-    elif isinstance(f, FAny):
+    elif isinstance(f, (FAny, FSome)):
         if f.var in bound:
             raise FmlError(
                 "量词变量 %s 和外层已有的变量重名：不允许遮蔽外层变量，请换一个名字"
@@ -220,12 +220,13 @@ def rewrite(formula, lhs, rhs, indices, line, col):
             return FOr(do(f.a), do(f.b))
         if isinstance(f, FImp):
             return FImp(do(f.a), do(f.b))
-        if isinstance(f, FAny):
+        if isinstance(f, (FAny, FSome)):
             if f.var in free_vars_term(rhs):
+                kw = "any" if isinstance(f, FAny) else "exists"
                 raise FmlError(
-                    "变量捕获：等式右边的 %s 会被 any %s 捕获；"
-                    "请先用 rename 把名字错开" % (f.var, f.var), line, col)
-            return FAny(f.var, do(f.body))
+                    "变量捕获：等式右边的 %s 会被 %s %s 捕获；"
+                    "请先用 rename 把名字错开" % (f.var, kw, f.var), line, col)
+            return type(f)(f.var, do(f.body))
         raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
 
     out = do(formula)
@@ -241,6 +242,45 @@ def rewrite(formula, lhs, rhs, indices, line, col):
                 % (", ".join(str(i) for i in over), render_term(lhs), count[0]),
                 line, col)
     return out
+
+
+def replace_term_occurrences(formula, old, new):
+    """把公式里项 old 的所有出现换成项 new，返回 (新公式, 替换次数)。
+
+    不进入「绑定了 old 中自由变量」的量词内部，避免把约束变量和自由变量搞混。
+    """
+    count = [0]
+
+    def do_term(t):
+        if t == old:
+            count[0] += 1
+            return new
+        if not t.args:
+            return t
+        return Term(t.name, tuple(do_term(a) for a in t.args))
+
+    def do(f):
+        if isinstance(f, FAtom):
+            return FAtom(f.name, tuple(do_term(t) for t in f.args))
+        if isinstance(f, FEq):
+            return FEq(do_term(f.lhs), do_term(f.rhs))
+        if isinstance(f, FNot):
+            return FNot(do(f.sub))
+        if isinstance(f, FFalse):
+            return f
+        if isinstance(f, FAnd):
+            return FAnd(do(f.a), do(f.b))
+        if isinstance(f, FOr):
+            return FOr(do(f.a), do(f.b))
+        if isinstance(f, FImp):
+            return FImp(do(f.a), do(f.b))
+        if isinstance(f, (FAny, FSome)):
+            if f.var in free_vars_term(old):
+                return f
+            return type(f)(f.var, do(f.body))
+        raise FmlError("内部错误：未知公式节点 %r" % (f,))
+
+    return do(formula), count[0]
 
 
 # ============================================================
@@ -333,8 +373,8 @@ class Checker:
         if isinstance(f, FImp):
             return FImp(self.expand_formula(f.a, scope, line, col),
                         self.expand_formula(f.b, scope, line, col))
-        if isinstance(f, FAny):
-            return FAny(f.var, self.expand_formula(f.body, scope, line, col))
+        if isinstance(f, (FAny, FSome)):
+            return type(f)(f.var, self.expand_formula(f.body, scope, line, col))
         raise FmlError("内部错误：未知公式节点 %r" % (f,), line, col)
 
     def _check_def(self, d, scope):
@@ -460,6 +500,9 @@ class Checker:
             elif act.kind == "cases":
                 self._fresh_step_name(st, scope)
                 scope.steps[st.name] = self.eval_cases(st, scope)
+            elif act.kind == "ex_elim":
+                self._fresh_step_name(st, scope)
+                scope.steps[st.name] = self.eval_ex_elim(st, scope)
             elif act.kind == "qed":
                 if branch_goal is not None:
                     self.do_branch_qed(st, scope, branch_goal)
@@ -791,9 +834,36 @@ class Checker:
             renamed, found = rename_bound_variable(f, x, y, line, col)
             if not found:
                 raise FmlError(
-                    "rename 找不到绑定变量 %s：%s 里没有用 any 绑住它的量词"
+                    "rename 找不到绑定变量 %s：%s 里没有用 any / exists 绑住它的量词"
                     % (x, render(f)), line, col)
             return renamed
+
+        if k == "ex_intro":
+            if act.var is None or act.witness is None or len(act.args) != 1:
+                raise FmlError("内部错误：ex_intro 参数不完整", line, col)
+            var = act.var
+            if var == "false":
+                raise FmlError(
+                    "存在引入的变量 false 是保留字，请换一个", line, col)
+            if (var in scope.var_names() or var in self.prog.funcs
+                    or var in self.prog.preds or var in self.prog.props
+                    or var in scope.local_names()):
+                raise FmlError(
+                    "存在引入的变量 %s 必须是新名字：不能和外层变量、局部名或已声明名字重名"
+                    % var, line, col)
+            term = self.expand_term(act.witness, scope, line, col)
+            check_term(term, scope.var_names(), self.prog, line, col)
+            f = self.eval_arg(act.args[0], scope, line, col)
+            if var in names_in_formula(f):
+                raise FmlError(
+                    "存在引入的变量 %s 已经出现在 %s 里，请换一个名字"
+                    % (var, render(f)), line, col)
+            body, cnt = replace_term_occurrences(f, term, Term(var))
+            if cnt == 0:
+                raise FmlError(
+                    "见证项 %s 在 %s 里一次都没出现，ex_intro 用不上"
+                    % (render_term(term), render(f)), line, col)
+            return FSome(var, body)
 
         raise FmlError("动作 %s 不能出现在这里" % k, line, col)
 
@@ -898,13 +968,95 @@ class Checker:
 
         return goal
 
+    def eval_ex_elim(self, st, scope):
+        """`c: C ex_elim[e, y, hy] { …; qed z; };`
+
+        「存在」的消去：e 最外层必须是 `exists x { P(x) }`；
+        y 是全新变量，块内 hy 是假设 P(y)，块内必须用 qed 证到 C；
+        整块结果就是 C，y / hy / 块内步骤都不外传。
+        """
+        line, col = st.line, st.col
+        act = st.action
+        goal = act.goal
+        if goal is None:
+            raise FmlError(
+                "ex_elim 前面要写清要证明什么，"
+                "例如 `c: R ex_elim[e, y, hy] { … };`", line, col)
+        goal = self.expand_formula(goal, scope, line, col)
+        check_formula(goal, scope.var_names(), self.prog, line, col)
+
+        exists = self.resolve_formula(act.ref, scope, line, col)
+        if not isinstance(exists, FSome):
+            raise FmlError(
+                "ex_elim 的参数最外层必须是存在量词，实际是 %s"
+                % render(exists), line, col)
+
+        y = act.var
+        hy = act.assume_name
+        if y == "false":
+            raise FmlError(
+                "存在消去引入的变量 false 是保留字，请换一个", line, col)
+        if (y in scope.var_names() or y in self.prog.funcs
+                or y in self.prog.preds or y in self.prog.props
+                or y in scope.local_names()):
+            raise FmlError(
+                "存在消去引入的变量 %s 必须是新名字：不能和外层变量、局部名或已声明名字重名"
+                % y, line, col)
+        if y in free_vars_formula(goal):
+            raise FmlError(
+                "存在消去引入的变量 %s 在结论里自由出现，请换一个名字" % y,
+                line, col)
+        if y != exists.var and y in names_in_formula(exists):
+            raise FmlError(
+                "存在消去引入的变量 %s 已经出现在公式里，请换一个名字" % y,
+                line, col)
+        if hy in ALL_ACTIONS:
+            raise FmlError(
+                "ex_elim 的假设名 %s 和动作关键字重名，换一个" % hy,
+                line, col)
+        if hy == "false":
+            raise FmlError(
+                "ex_elim 的假设名 false 是保留字，换一个", line, col)
+        if hy == y:
+            raise FmlError(
+                "ex_elim 的假设名不能和引入的变量同名，换一个", line, col)
+        if hy in self.prog.defs or scope.find_def(hy) is not None:
+            raise FmlError(
+                "ex_elim 的假设名 %s 和定义名重名，换一个" % hy, line, col)
+        if hy in scope.local_names():
+            raise FmlError(
+                "ex_elim 的假设名 %s 和外层已有的名字重了，换一个" % hy,
+                line, col)
+
+        witness_formula = subst(exists.body, exists.var, Term(y), line, col)
+
+        self.branch_stack.append({"witness": False})
+        outer_branch = self.current_branch
+        self.current_branch = "witness"
+        try:
+            branch_scope = Scope(parent=scope)
+            branch_scope.add_var(y)
+            branch_scope.steps[hy] = witness_formula
+            self.run_steps(act.body, branch_scope,
+                           allow_qed=False, branch_goal=goal)
+            if not self.branch_stack[-1]["witness"]:
+                raise FmlError(
+                    "ex_elim 块没有 qed 收尾，没法说明证到了 %s"
+                    % render(goal), line, col)
+        finally:
+            self.branch_stack.pop()
+            self.current_branch = outer_branch
+        return goal
+
     def do_branch_qed(self, st, scope, goal):
-        """分支里的 `qed 名字;`：和 cases 声明的目标逐字比对。"""
+        """分支里的 `qed 名字;`：和 cases / ex_elim 声明的目标逐字比对。"""
         line, col = st.line, st.col
         label = self.current_branch
+        where = ("cases 的 %s 分支" % label
+                 if label in ("left", "right") else "ex_elim 块")
         if self.branch_stack[-1][label]:
             raise FmlError(
-                "cases 的 %s 分支里出现了两个 qed" % label, line, col)
+                "%s里出现了两个 qed" % where, line, col)
         kind, f = self.resolve(st.action.ref, scope, line, col)
         if kind == "prop":
             raise FmlError(
@@ -912,8 +1064,8 @@ class Checker:
                 line, col)
         if f != goal:
             raise FmlError(
-                "cases 的 %s 分支和声明的目标对不上：\n  目标     %s\n  这一支   %s"
-                % (label, render(goal), render(f)), line, col)
+                "%s和声明的目标对不上：\n  目标     %s\n  证到的   %s"
+                % (where, render(goal), render(f)), line, col)
         self.branch_stack[-1][label] = True
     def eval_ind(self, st, scope):
         prog = self.prog

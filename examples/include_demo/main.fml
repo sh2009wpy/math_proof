@@ -5,9 +5,8 @@ prop one_nat belong(one, Nat);
 prop zero_add_one add(zero, one) = one;
 
 proof one_nat {
-    a: succ_closes_nat[x: zero];
-    b: apply[a, zero_is_nat];
-    qed b;
+    a: one_is_nat;          // std/nat.fml 里证过的定理，include 后当公理用
+    qed a;
 };
 
 proof zero_add_one {

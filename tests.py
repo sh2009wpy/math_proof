@@ -1081,6 +1081,280 @@ proof g {
 };
 """, False, "未声明的命题或步骤 a"),
 
+    # ---------------- 存在量词 exists ----------------
+    case("ex_intro：从 P(zero) 得 exists x { P(x) }", """
+func zero: 0;
+pred P: 1;
+prop hp P(zero);
+axiom: hp;
+prop g exists x { P(x) };
+proof g {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+""", True),
+    case("ex_intro：见证项多处出现时全部替换成绑定变量", """
+func zero: 0;
+pred R: 2;
+prop h R(zero, zero);
+axiom: h;
+prop g exists x { R(x, x) };
+proof g {
+    e: ex_intro[x: zero, h];
+    qed e;
+};
+""", True),
+    case("ex_elim：消去存在量词证得与见证无关的结论", """
+func zero: 0;
+pred P: 1;
+pred Q: 0;
+prop hp P(zero);
+prop he exists x { P(x) };
+prop hq Q;
+axiom: hp, hq;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g Q;
+proof g {
+    c: Q ex_elim[he, y, hy] {
+        q: hq;
+        qed q;
+    };
+    qed c;
+};
+""", True),
+    case("ex_elim：块内用见证变量 y，结论仍是存在命题", """
+func zero: 0;
+pred P: 1;
+prop hp P(zero);
+prop he exists x { P(x) };
+axiom: hp;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g exists z { P(z) };
+proof g {
+    c: exists z { P(z) } ex_elim[he, y, hy] {
+        e: ex_intro[z: y, hy];
+        qed e;
+    };
+    qed c;
+};
+""", True),
+    case("ex_elim：见证变量可以与存在量词绑定变量同名", """
+func zero: 0;
+pred P: 1;
+prop hp P(zero);
+prop he exists x { P(x) };
+axiom: hp;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g exists z { P(z) };
+proof g {
+    c: exists z { P(z) } ex_elim[he, x, hx] {
+        e: ex_intro[z: x, hx];
+        qed e;
+    };
+    qed c;
+};
+""", True),
+    case("exists 可以出现在 assume / lem 的内联公式里", """
+pred P: 1;
+prop g (exists x { P(x) }) | ~(exists x { P(x) });
+proof g {
+    l: lem[exists x { P(x) }];
+    qed l;
+};
+""", True),
+    case("rename 可以改 exists 的绑定变量", """
+pred P: 1;
+prop he exists x { P(x) };
+axiom: he;
+prop g exists y { P(y) };
+proof g {
+    r: rename[he, x, y];
+    qed r;
+};
+""", True),
+    case("报错：exists 变量不允许遮蔽外层 any", """
+pred P: 1;
+prop g any x { exists x { P(x) } };
+""", False, "不允许遮蔽外层变量"),
+    case("报错：exists 变量不能和已声明的名字重名", """
+func zero: 0;
+pred P: 1;
+prop g exists zero { P(zero) };
+""", False, "和已声明的名字重名"),
+    case("报错：ex_intro 的变量必须是新名字", """
+func zero: 0;
+pred P: 1;
+prop g any x { P(x) -> exists y { P(y) } };
+proof g {
+    h: assume P(x) {
+        e: ex_intro[x: zero, h];
+    };
+    qed h.e;
+};
+""", False, "必须是新名字"),
+    case("报错：ex_intro 的变量已出现在公式里", """
+func zero: 0;
+pred R: 2;
+prop h any x { exists y { R(x, y) } };
+axiom: h;
+prop g exists x { exists y { R(x, y) } };
+proof g {
+    hz: h[x: zero];
+    e: ex_intro[y: zero, hz];
+    qed e;
+};
+""", False, "已经出现在"),
+    case("报错：ex_intro 的见证项没有出现", """
+func zero: 0; func other: 0;
+pred P: 1;
+prop hp P(other);
+axiom: hp;
+prop g exists x { P(x) };
+proof g {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+""", False, "一次都没出现"),
+    case("报错：ex_intro 不能拿未证的 prop 当步骤", """
+func zero: 0;
+pred P: 1;
+prop hp P(zero);
+prop g exists x { P(x) };
+proof g {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+""", False, "只是 prop 声明"),
+    case("报错：ex_elim 的参数不是存在命题", """
+pred Q: 0;
+prop hq Q;
+axiom: hq;
+prop g Q;
+proof g {
+    c: Q ex_elim[hq, y, hy] { q: hq; qed q; };
+    qed c;
+};
+""", False, "最外层必须是存在量词"),
+    case("报错：ex_elim 块没有 qed 收尾", """
+func zero: 0;
+pred P: 1; pred Q: 0;
+prop hp P(zero);
+prop he exists x { P(x) };
+prop hq Q;
+axiom: hp, hq;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g Q;
+proof g {
+    c: Q ex_elim[he, y, hy] { q: hq; };
+    qed c;
+};
+""", False, "没有 qed 收尾"),
+    case("报错：ex_elim 块里 qed 对不上目标", """
+func zero: 0;
+pred P: 1; pred Q: 0;
+prop hp P(zero);
+prop he exists x { P(x) };
+axiom: hp;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g Q;
+proof g {
+    c: Q ex_elim[he, y, hy] {
+        q: hy;
+        qed q;
+    };
+    qed c;
+};
+""", False, "和声明的目标对不上"),
+    case("报错：ex_elim 的变量和外层变量重名", """
+func zero: 0;
+pred P: 1; pred Q: 0;
+prop hp P(zero);
+prop he exists x { P(x) };
+axiom: hp;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g any y { Q -> Q };
+proof g {
+    h: assume Q {
+        c: Q ex_elim[he, y, hy] {
+            a: h;
+            qed a;
+        };
+    };
+    qed h.c;
+};
+""", False, "必须是新名字"),
+    case("报错：ex_elim 的假设名和外层名字重名", """
+func zero: 0;
+pred P: 1; pred Q: 0;
+prop hp P(zero);
+prop he exists x { P(x) };
+prop hq Q;
+axiom: hp, hq;
+proof he {
+    e: ex_intro[x: zero, hp];
+    qed e;
+};
+prop g Q;
+proof g {
+    a: hq;
+    c: Q ex_elim[he, y, a] {
+        q: hq;
+        qed q;
+    };
+    qed c;
+};
+""", False, "外层已有的名字重了"),
+    case("报错：rw 重写不捕获 exists 绑定的变量", """
+func a: 0;
+pred P: 2;
+prop h exists q { P(a, q) };
+axiom: h;
+prop g any y { (a = y) -> exists q { P(y, q) } };
+proof g {
+    h1: assume a = y {
+        r: rename[h, q, y];
+        t: rw[h1, r];
+    };
+    qed h1.t;
+};
+""", False, "变量捕获"),
+    case("报错：def 展开时被 exists 捕获", """
+pred Q: 2;
+def P(x) <=> exists y { Q(x, y) };
+prop g exists y { P(y) };
+proof g {
+    qed g;
+};
+""", False, "变量捕获"),
+    case("报错：rename 的新名字和 exists 内部撞车", """
+pred P: 2;
+prop h exists x { exists z { P(x, z) } };
+axiom: h;
+prop g exists q { exists z { P(q, z) } };
+proof g {
+    a: rename[h, x, z];
+    qed a;
+};
+""", False, "改名会撞车"),
+
 ]
 
 def run(src, filename="<字符串>"):

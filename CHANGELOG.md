@@ -3,6 +3,26 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.补丁`。
 检查器的版本号与 **FML 语言规范**的版本号是两回事——规范目前是 v1.0（见 `FML_GRAMMAR.md`）。
 
+## v0.4.0 — 2027-01-01
+
+新增存在量词 `exists` 及对应的引入 / 消去规则。自测从 108 条增加到 129 条。
+
+### 新增：存在量词 `exists`
+
+- 公式语法 `exists x { 公式 }`，与 `any x { 公式 }` 对称；新增 AST 节点 `FSome`，渲染为 `exists x { ... }`。
+- 作用域规则与 `any` 相同：量词变量不得遮蔽外层变量、归纳变量或已声明的名字，不能叫 `false`。
+- `e: ex_intro[x: 项, 步骤];`（存在引入）：从已证步骤 `h : P(t)` 得 `exists x { P(x) }`；
+  把 `h` 里所有出现的见证项 `t` 换成新变量 `x`，`x` 必须是新名字且不能出现在 `h` 中，`t` 未出现则报错。
+- `c: C ex_elim[e, y, hy] { …; qed z; };`（存在消去）：从 `e : exists x { P(x) }` 证 `C`；
+  块内 `y` 是全新变量、`hy : P(y)` 是假设，块内必须 `qed` 到 `C`，整块结果 `C`，`y` / `hy` / 块内步骤不外传。
+- 动作名定型为短写 `ex_intro` / `ex_elim`（替代 `exists_intro` / `exists_elim`），全部示例、测试与文档同步。
+- 新增示例 `examples/quantifier_duality.fml`：证明 `any x { P(x) }` 与 `~exists x { ~P(x) }` 的两个方向；反方向写成外层 `any` 形式（当前没有独立的 `any` 引入动作）。
+- 目标带 `exists` 时不会像 `any` 那样自动拆开，必须显式用 `ex_intro` 给出见证。
+- 已有机制同步适配：`rename` 可改 `exists` 绑定变量；`rw` 与 `def` 展开补上 `exists` 的变量捕获检查；
+  `efq` / `lem` 的内联公式参数支持 `exists`。
+- 新增 21 条自测（存在引入 / 消去正例、内联公式、`rename`、变量捕获、遮蔽、重名、未证 prop 等报错用例）。
+- 文档同步：`FML_GRAMMAR.md` 新增 §5.16；`README.md` 补充存在量词说明与已知限制。
+
 ## v0.3.0 — 2026-12-27
 
 新增否定与经典逻辑规则、定义机制 `def`、`#include` 文件引入，并加示例 `examples/neg_demo.fml`、`examples/group_demo.fml`、`examples/nonzero_shift.fml`、`examples/include_demo/`。自测从 48 条增加到 108 条。
@@ -13,7 +33,7 @@
 - 相对路径按「当前文件所在目录」解析；循环 include（含自引用）报「循环 include」并给出引用链；文件不存在、非 UTF-8、指令格式错误都有明确报错。
 - `checker.py` 的 `check_source` 在词法/语法分析前调用预处理器，之后的检查流程与原来完全一致；也可单独运行 `python preprocess.py <文件.fml>` 查看展开后的源码。
 - 被 include 的文件里的顶层 `proof 名字 { … };` 会在展开时整块删除，并把对应命题追加进 `axiom:`；**按用户选择不做校验**，顶层主文件自己的 proof 仍照常检查。支持嵌套 include 逐层转换，也能正确跳过 proof 体内嵌套的花括号。
-- 新增标准库目录 `std/`：`std/nat.fml` 提供自然数的声明（`Nat` / `zero` / `succ` / `add` / `belong`）、非递归定义（`one`、`two`）与五条公理（`zero_is_nat`、`succ_closes_nat`、`add_zero_left`、`add_succ_left`、`succ_injective`）。
+- 新增标准库目录 `std/`：`std/nat.fml` 提供自然数的声明（`Nat` / `zero` / `succ` / `add` / `belong`）、非递归定义（`one`、`two`）与五条公理（`zero_is_nat`、`succ_closes_nat`、`add_zero_left`、`add_succ_left`、`succ_injective`），并附常用定理的完整证明：`one_is_nat`、`two_is_nat`、`add_zero_right`、`add_succ_right`、`add_comm`（单独检查时逐条验证，被 include 时按规则转成 axiom）。
 - 示例 `examples/include_demo/main.fml` 通过 `#include "../../std/nat.fml"` 引入标准库并证明 `belong(one, Nat)` 等结论；自测新增 14 条（标准库自身检查 + #include 正例 + proof 转公理/删除用例 + 报错用例 + 示例文件回归）。
 
 ### 新增：内置常量 `false` 与六条动作
